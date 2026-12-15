@@ -1,0 +1,60 @@
+use std::fmt::Debug;
+
+/// The two sides of a game. `First` moves first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    First,
+    Second,
+}
+
+impl Side {
+    pub const fn other(self) -> Self {
+        match self {
+            Side::First => Side::Second,
+            Side::Second => Side::First,
+        }
+    }
+}
+
+/// The result of a game under the rules of the game.
+/// Disqualification is not part of the game. The match runner handles it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Win(Side),
+    Draw,
+}
+
+/// A two-player, deterministic, perfect-information, turn-based game.
+///
+/// Positions are immutable values. A move gives a new position.
+pub trait Game {
+    type Position: Copy + Debug;
+    /// A move from the move index space of the game. A move can be illegal in a position.
+    type Move: Copy + Eq + Debug;
+
+    fn initial() -> Self::Position;
+
+    fn side_to_move(position: Self::Position) -> Side;
+
+    fn legal_moves(position: Self::Position) -> impl Iterator<Item = Self::Move>;
+
+    fn is_legal(position: Self::Position, mv: Self::Move) -> bool {
+        Self::legal_moves(position).any(|legal| legal == mv)
+    }
+
+    /// The position after `mv`. The caller must make sure that `mv` is legal.
+    fn apply(position: Self::Position, mv: Self::Move) -> Self::Position;
+
+    /// `None` if the game has not ended.
+    fn outcome(position: Self::Position) -> Option<Outcome>;
+
+    /// A text representation of the position for the TUI.
+    fn render(position: Self::Position) -> String;
+
+    /// The move that `text` gives, or `None` if the text is malformed.
+    /// The parser does not check legality.
+    fn parse_move(text: &str) -> Option<Self::Move>;
+
+    /// A short text that tells the human how to enter a move.
+    fn move_hint() -> &'static str;
+}

@@ -1,0 +1,7 @@
+[package]
+name = "games"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+arena = { path = "../arena" }
