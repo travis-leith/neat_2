@@ -74,7 +74,7 @@ struct Human;
 impl<G: Game> Player<G> for Human {
     type State = ();
 
-    fn new_state(&self, _seed: u64) {}
+    fn reset(&self, _state: (), _seed: u64) {}
 
     fn select_move(&self, position: G::Position, _state: ()) -> (G::Move, ()) {
         println!("\n{}\n\n{}", G::render(position), G::move_hint());

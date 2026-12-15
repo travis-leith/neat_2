@@ -1,0 +1,113 @@
+# Configuration for a NEAT run on tic-tac-toe. All values here are the defaults.
+# A missing parameter gets its default value. An unknown parameter is an error.
+
+[run]
+# The run directory is <output_dir>/<name>. It holds config.toml, metrics.jsonl, metrics.csv, champion.json,
+# and checkpoint.json.
+name = "tic_tac_toe"
+output_dir = "runs"
+# The master seed. All random numbers of the run come from it.
+seed = 0
+# The number of threads. 0 means one thread for each logical CPU core. The results do not depend on this value.
+threads = 0
+# The run stops when the population reaches this generation.
+max_generations = 500
+# Optional: the run stops after this number of seconds.
+# max_seconds = 3600
+# Optional: the run stops when the oracle score of the champion is at least this value.
+# target_oracle_score = 1.0
+# The run writes a checkpoint after each N generations, and when it stops.
+checkpoint_interval = 10
+# The terminal shows at most one progress line in this number of seconds. The log files get every generation.
+progress_interval_seconds = 1.0
+
+[coevolution]
+# The number of opponents that each genome selects from the population. Each pairing plays two games,
+# one with each side first. Both genomes of a pairing get points. A value of at least
+# population_size - 1 gives a full round robin.
+population_opponents = 10
+# The number of opponents that each genome selects from the hall of fame.
+hall_of_fame_opponents = 5
+# The maximum size of the hall of fame. The champion of each generation goes in. The oldest genome leaves first.
+hall_of_fame_size = 50
+
+# Points for each way a game can end. The rewarded fitness is the mean points for each game.
+# Points must not be negative.
+[coevolution.points]
+win = 1.0
+draw = 0.5
+loss = 0.1
+win_by_disqualification = 1.0
+loss_by_disqualification = 0.0
+
+[oracle]
+# The positions that the oracle score uses:
+#   auto           - all_positions for a stateless player, perfect_games for a stateful player
+#   all_positions  - method A: all reachable positions that are not terminal
+#   perfect_games  - method B: positions in games against the perfect player
+#   random_games   - method B: positions in games against the random player
+position_set = "auto"
+# The number of games against each reference player (method B, and the win, draw, and loss rates).
+games = 100
+# If true, the system also calculates the oracle score of each genome. This costs more time.
+population = false
+
+[neat]
+population_size = 200
+# The activation function of hidden nodes: steepened_sigmoid, sigmoid, tanh, relu, or identity.
+activation = "steepened_sigmoid"
+# The activation function of output nodes (the same options). With identity, the bot compares the
+# weighted sums of the output nodes, so that a saturated output function cannot make equal outputs.
+output_activation = "identity"
+# If true, a new connection that makes a cycle becomes a recurrent connection. If false, it is rejected.
+allow_recurrent = false
+# For recurrent networks: per_game sets the node values to 0 at the start of each game,
+# per_move at the start of each move.
+state_reset = "per_game"
+# The standard deviation of new random weights.
+weight_init_std = 1.0
+# Weights stay in [-weight_limit, weight_limit].
+weight_limit = 8.0
+# The probability that each weight of a child changes. Each weight is examined on its own.
+weight_mutation_rate = 0.05
+# The probability that a changed weight gets a new random value. Otherwise it gets a small change.
+weight_replace_rate = 0.1
+# The standard deviation of a small weight change.
+weight_perturb_std = 0.2
+# The probability of the add-connection mutation.
+add_connection_rate = 0.05
+# The number of random node pairs that add-connection tries before it stops.
+add_connection_attempts = 20
+# The probability of the add-node mutation.
+add_node_rate = 0.02
+# The probability that one random connection is enabled or disabled.
+toggle_enable_rate = 0.01
+# The probability that one random connection gene is removed.
+delete_connection_rate = 0.04
+# The probability that one random hidden node is removed, with all its connections.
+delete_node_rate = 0.01
+# The probability that a child comes from two parents. Otherwise it is a copy of one parent with mutations.
+crossover_rate = 0.75
+# The probability that a gene is disabled in the child if it is disabled in either parent.
+disable_inherited_rate = 0.75
+# Compatibility distance: excess * E / N + disjoint * D / N + weight * W.
+excess_coefficient = 1.0
+disjoint_coefficient = 1.0
+weight_coefficient = 0.4
+# N is 1 if both genomes have fewer connection genes than this value.
+small_genome_size = 20
+# The start value of the compatibility threshold.
+compatibility_threshold = 3.0
+# The threshold changes by threshold_step after each generation, towards target_species species.
+target_species = 10
+threshold_step = 0.1
+threshold_min = 0.1
+# A species without improvement for this number of generations gets no children. The species with the best genome stays.
+stagnation_limit = 20
+# The best genome of a species with at least this number of members goes to the next generation without change.
+elitism_min_species_size = 5
+# The fraction of each species, from the best genome down, that can be a parent.
+survival_fraction = 0.2
+# Selection uses the rewarded fitness times (1 - size_penalty * enabled connections). 0 means no penalty.
+# The metrics show the rewarded fitness without the penalty.
+size_penalty = 0.0001

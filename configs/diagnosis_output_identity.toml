@@ -1,0 +1,11 @@
+# Diagnosis run: the first run with identity output activation (the new default).
+# Question: does the champion learn legal play? Watch the disqualifications against the
+# random player (vs_random_disqualifications) and the oracle score.
+# Parameters that are not here have their defaults (see tic_tac_toe.toml).
+
+[run]
+name = "diagnosis_output_identity"
+max_generations = 100000000
+max_seconds = 900
+target_oracle_score = 1.0
+checkpoint_interval = 100

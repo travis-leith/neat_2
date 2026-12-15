@@ -30,7 +30,8 @@ All rule operations are bit operations, with no heap allocation.
 
 Satisfies: FR-T2, FR-T3.
 
-- Encoding: 9 values, one for each cell. +1 for `own`, -1 for `opp`, 0 for empty. Because the masks are from the view of the side to move, the same board with the colours exchanged gives the same encoding.
+- Encoding: 18 values. Inputs 0 to 8 are 1 for each cell of `own` (the side to move). Inputs 9 to 17 are 1 for each cell of `opp`. All other values are 0. Because the masks are from the view of the side to move, the same board with the colours exchanged gives the same encoding.
+- Reason: with a 9-value encoding (+1 own, -1 opponent, 0 empty), one weight cannot lower an output for both kinds of occupied cell. A network then needs hidden nodes to learn not to play on an occupied cell. With 18 inputs, one negative weight from each of the two inputs of a cell is sufficient. See section 8 for the measurements.
 - Move index: the cell index (0 to 8). `MOVE_COUNT = 9`.
 
 ## 4. Oracle
@@ -64,20 +65,22 @@ The system calculates the table one time at startup. For each reachable non-term
 
 The table is a pure function of the index: `(0..19683).map(solve)`. The minimax search uses plain recursion. This is permitted, because the depth is at most 9 (see [AGENTS.md](../../../AGENTS.md)).
 
-Each entry has its own search, with no shared memo. The total work is a few million positions, which takes much less than one second. A benchmark will confirm this. If the time is too long, the system can save the table to a file, or use a memo.
+Each entry has its own search, with no shared memo. The total work is a few million positions. In a release build, all tic-tac-toe tests, which include the table calculation, take less than 0.1 s. Thus the table needs no cache file.
 
 ### 4.4 Iterator
 
-The oracle iterator over reachable non-terminal positions (project design, section 2.2) walks the table in index order. Thus the order is deterministic.
+The tic-tac-toe `Oracle` implements the `arena::Oracle` trait (project design, section 2.2). Its iterator over reachable non-terminal positions walks the table in index order. Thus the order is deterministic.
 
 ## 5. Reference players
 
 Satisfies: FR-PL4.
 
-- Random player: selects a legal move uniformly at random.
-- Perfect player: selects a perfect move from the oracle table, uniformly at random between equal perfect moves (project design, section 7).
+Tic-tac-toe uses the generic reference players of `arena` (project design, section 2.2 and 2.3):
 
-Both are stateless and use the RNG of the project design, section 5.
+- `RandomPlayer`: selects a legal move uniformly at random.
+- `PerfectPlayer`: selects a perfect move from the oracle, uniformly at random between equal perfect moves.
+
+Both take their random numbers from the game seed (project design, section 5).
 
 ## 6. Text and input
 
@@ -118,4 +121,4 @@ Satisfies: NFR-T1.
 
 ## 8. Open design questions
 
-- Is the 9-value encoding (+1, -1, 0) the best for NEAT? A different encoding uses 18 inputs: one bit for each cell for `own`, and one for `opp`. It gives more inputs but separates the two meanings.
+None. The encoding question is closed. The measurements that led to the 18-input encoding: after 1,500 generations with the 9-value encoding, the champion oracle score stayed at about 0.2. With 18 inputs, it reached about 0.44 in 400 generations. Both runs had the default configuration.

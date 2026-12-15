@@ -19,6 +19,23 @@ pub const fn below(seed: u64, n: u64) -> u64 {
     ((splitmix64(seed) as u128 * n as u128) >> 64) as u64
 }
 
+/// A number in `[0, 1)` from `seed`.
+pub const fn unit(seed: u64) -> f64 {
+    (splitmix64(seed) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// True with probability `p`.
+pub const fn chance(seed: u64, p: f64) -> bool {
+    unit(seed) < p
+}
+
+/// A number from the standard normal distribution (Box-Muller method).
+pub fn normal(seed: u64) -> f64 {
+    let u1 = 1.0 - unit(derive_seed(seed, 0));
+    let u2 = unit(derive_seed(seed, 1));
+    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,15 +3,22 @@ use crate::rng::below;
 
 /// Anything that selects a move: a bot, a reference player, or a human.
 ///
-/// The match runner makes a clean state at the start of each game and gives it
-/// to the player for each move. A stateless player uses `()`.
+/// The state holds the data of a player for one game. The match runner takes a state,
+/// gives it to `reset` at the start of each game, and then gives it to the player for each move.
+/// A state can own buffers. `reset` can reuse their memory, so that a sequence of games does
+/// not allocate memory. A stateless player uses `()`.
 pub trait Player<G: Game> {
-    type State;
+    type State: Default;
 
     /// The state at the start of a game. `seed` is the source of all random numbers of the player in this game.
-    fn new_state(&self, seed: u64) -> Self::State;
+    fn reset(&self, state: Self::State, seed: u64) -> Self::State;
 
     fn select_move(&self, position: G::Position, state: Self::State) -> (G::Move, Self::State);
+
+    /// True if a move can depend on the earlier moves of the game, not only on the position.
+    fn is_stateful(&self) -> bool {
+        false
+    }
 }
 
 /// Selects a legal move uniformly at random.
@@ -21,7 +28,7 @@ pub struct RandomPlayer;
 impl<G: Game> Player<G> for RandomPlayer {
     type State = u64;
 
-    fn new_state(&self, seed: u64) -> u64 {
+    fn reset(&self, _state: u64, seed: u64) -> u64 {
         seed
     }
 

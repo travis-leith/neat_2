@@ -114,8 +114,8 @@ The project has these goals:
 
 - **FR-O1** For a game with an oracle, the oracle must give the set of perfect moves for each reachable non-terminal position.
 - **FR-O2** The oracle score of a genome is the fraction of positions in which the move of the genome is a perfect move. An illegal move is not a perfect move. In games along which positions are scored, a disqualification ends the game. The position set must be configurable:
-  - all reachable non-terminal positions (default),
-  - only positions that the genome reaches in games against the perfect player,
+  - all reachable non-terminal positions (default for a stateless player),
+  - only positions that the genome reaches in games against the perfect player, with a different seed for each game (default for a stateful player),
   - only positions that the genome reaches in games against the random player.
 - **FR-O3** The system must also report the results of the genome against the perfect player and the random player (win, draw, loss, and disqualification rates).
 - **FR-O4** The system must calculate the oracle score for each generation for at least the champion. The configuration must allow the oracle score for the full population (for analysis, at more cost).
@@ -242,5 +242,4 @@ A modern multi-core CPU is the best match for this workload. NFR-E3 keeps a late
 
 ## 8. Open questions
 
-- Which oracle position set (FR-O2) is the best default for analysis?
 - What is the value of X in NFR-P3?

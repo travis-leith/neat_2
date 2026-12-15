@@ -33,10 +33,12 @@ Reference: K. O. Stanley and R. Miikkulainen, "Evolving Neural Networks through 
 
 - **FR-N1** The genome must contain node genes (input, bias, hidden, output) and connection genes (source, target, weight, enabled flag, innovation number).
 - **FR-N2** The system must have these mutation operators:
-  - weight perturbation and weight replacement,
+  - weight perturbation and weight replacement, with a probability for each connection (not for the whole network),
   - add connection,
   - add node (split a connection),
-  - enable or disable a connection.
+  - enable or disable a connection,
+  - delete a connection,
+  - delete a hidden node with its connections.
 - **FR-N3** The system must track innovation numbers, so that the same structural change in one generation gets the same innovation number.
 - **FR-N4** Crossover must align genes by innovation number. Matching genes come from either parent at random. Disjoint and excess genes come from the fitter parent.
 - **FR-N5** Speciation must use the standard compatibility distance (excess genes, disjoint genes, and mean weight difference, with configurable coefficients).
@@ -44,8 +46,9 @@ Reference: K. O. Stanley and R. Miikkulainen, "Evolving Neural Networks through 
 - **FR-N7** The system must use explicit fitness sharing within species.
 - **FR-N8** The system must remove species that do not improve for a configurable number of generations (stagnation). It must keep at least the best species.
 - **FR-N9** The system must support elitism for each species.
-- **FR-N11** Activation functions must be configurable. The default is a steepened sigmoid, as in the original paper.
+- **FR-N11** Activation functions must be configurable, separately for hidden nodes and for output nodes. The default for hidden nodes is a steepened sigmoid, as in the original paper.
 - **FR-N12** All NEAT parameters must come from the run configuration file (FR-R5).
+- **FR-N17** Selection must use the rewarded fitness with a mild, configurable genome-size penalty. The penalty must change the fitness only between coevolution and selection, without changes to games or to coevolution. The metrics must show the rewarded fitness without the penalty. A penalty of 0 must give selection on the rewarded fitness alone.
 
 ### 3.2 Feed-forward and recurrent networks
 
@@ -94,5 +97,4 @@ Recurrent mode lets us measure if these reasons are correct. It is also necessar
 
 ## 7. Open questions
 
-- Must the rewarded fitness include a small penalty for genome size, or must it stay pure?
-- Do recurrent networks converge faster or slower than feed-forward networks?
+None.

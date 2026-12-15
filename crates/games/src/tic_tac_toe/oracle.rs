@@ -118,8 +118,8 @@ impl Oracle {
         self.table[index(position.x_mask(), position.o_mask())]
     }
 
-    /// All reachable positions that are not terminal, in table order.
-    pub fn positions(&self) -> impl Iterator<Item = (Position, Entry)> + '_ {
+    /// All reachable positions that are not terminal, with their entries, in table order.
+    pub fn entries(&self) -> impl Iterator<Item = (Position, Entry)> + '_ {
         self.table.iter().enumerate().filter_map(|(index, entry)| {
             entry.map(|entry| {
                 let (x, o) = decode(index);
@@ -135,13 +135,23 @@ impl Default for Oracle {
     }
 }
 
+impl arena::Oracle<TicTacToe> for Oracle {
+    fn perfect_moves(&self, position: Position) -> impl Iterator<Item = u8> {
+        cells(self.entry(position).map_or(0, |entry| entry.perfect))
+    }
+
+    fn positions(&self) -> impl Iterator<Item = Position> {
+        self.entries().map(|(position, _)| position)
+    }
+}
+
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
     use std::collections::HashSet;
     use std::sync::LazyLock;
 
-    pub static ORACLE: LazyLock<Oracle> = LazyLock::new(Oracle::new);
+    static ORACLE: LazyLock<Oracle> = LazyLock::new(Oracle::new);
 
     fn reachable_from(position: Position) -> Vec<Position> {
         let children: Vec<Position> = match TicTacToe::outcome(position) {
@@ -177,7 +187,7 @@ pub(super) mod tests {
 
     #[test]
     fn oracle_has_all_reachable_positions_that_are_not_terminal() {
-        assert_eq!(ORACLE.positions().count(), 4_520);
+        assert_eq!(ORACLE.entries().count(), 4_520);
     }
 
     #[test]
@@ -214,5 +224,56 @@ pub(super) mod tests {
                 perfect: 1 << 4
             }
         );
+    }
+
+    const GAMES: u64 = 2_000;
+
+    #[test]
+    fn perfect_player_never_loses_against_random_player() {
+        let perfect = arena::PerfectPlayer::new(&*ORACLE);
+        (0..GAMES).for_each(|seed| {
+            let (_, as_first) =
+                arena::play_game::<TicTacToe, _, _>(&perfect, &arena::RandomPlayer, seed);
+            let (_, as_second) =
+                arena::play_game::<TicTacToe, _, _>(&arena::RandomPlayer, &perfect, seed);
+            assert_ne!(as_first.winner(), Some(arena::Side::Second), "seed {seed}");
+            assert_ne!(as_second.winner(), Some(arena::Side::First), "seed {seed}");
+        });
+    }
+
+    #[test]
+    fn perfect_player_draws_against_itself() {
+        let perfect = arena::PerfectPlayer::new(&*ORACLE);
+        (0..GAMES).for_each(|seed| {
+            let (_, end) = arena::play_game::<TicTacToe, _, _>(&perfect, &perfect, seed);
+            assert_eq!(end, arena::GameEnd::Draw, "seed {seed}");
+        });
+    }
+
+    #[test]
+    fn perfect_player_varies_between_equal_moves() {
+        use arena::Player;
+        let perfect = arena::PerfectPlayer::new(&*ORACLE);
+        let first_moves: HashSet<u8> = (0..100)
+            .map(|seed| Player::<TicTacToe>::select_move(&perfect, Position::EMPTY, seed).0)
+            .collect();
+        assert_eq!(first_moves.len(), 9);
+    }
+
+    #[test]
+    fn perfect_player_scores_one_and_random_player_scores_less() {
+        let perfect = arena::PerfectPlayer::new(&*ORACLE);
+        let all = arena::oracle::score_positions::<TicTacToe, _, _>(&perfect, &*ORACLE);
+        assert_eq!((all.perfect, all.total), (4_520, 4_520));
+        let games = arena::oracle::score_games::<TicTacToe, _, _, _>(
+            &arena::RandomPlayer,
+            &perfect,
+            &*ORACLE,
+            100,
+            0,
+        );
+        assert!(games.score.fraction() < 0.9);
+        assert_eq!(games.record.games(), 100);
+        assert_eq!(games.record.wins, 0);
     }
 }

@@ -1,0 +1,108 @@
+use serde::{Deserialize, Serialize};
+
+/// An activation function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Activation {
+    /// `1 / (1 + exp(-4.9 x))`, as in the original NEAT paper.
+    SteepenedSigmoid,
+    Sigmoid,
+    Tanh,
+    Relu,
+    Identity,
+}
+
+impl Activation {
+    pub fn apply(self, x: f64) -> f64 {
+        match self {
+            Activation::SteepenedSigmoid => 1.0 / (1.0 + (-4.9 * x).exp()),
+            Activation::Sigmoid => 1.0 / (1.0 + (-x).exp()),
+            Activation::Tanh => x.tanh(),
+            Activation::Relu => x.max(0.0),
+            Activation::Identity => x,
+        }
+    }
+}
+
+/// When a recurrent network sets its node values to 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StateReset {
+    /// At the start of each game. The network keeps memory between the moves of one game.
+    PerGame,
+    /// At the start of each move. The network has no memory between moves.
+    PerMove,
+}
+
+/// All NEAT parameters. The descriptions of the parameters are in `configs/tic_tac_toe.toml`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NeatConfig {
+    pub population_size: usize,
+    pub activation: Activation,
+    pub output_activation: Activation,
+    pub allow_recurrent: bool,
+    pub state_reset: StateReset,
+    pub weight_init_std: f64,
+    pub weight_limit: f64,
+    pub weight_mutation_rate: f64,
+    pub weight_replace_rate: f64,
+    pub weight_perturb_std: f64,
+    pub add_connection_rate: f64,
+    pub add_connection_attempts: u64,
+    pub add_node_rate: f64,
+    pub toggle_enable_rate: f64,
+    pub delete_connection_rate: f64,
+    pub delete_node_rate: f64,
+    pub crossover_rate: f64,
+    pub disable_inherited_rate: f64,
+    pub excess_coefficient: f64,
+    pub disjoint_coefficient: f64,
+    pub weight_coefficient: f64,
+    pub small_genome_size: usize,
+    pub compatibility_threshold: f64,
+    pub target_species: usize,
+    pub threshold_step: f64,
+    pub threshold_min: f64,
+    pub stagnation_limit: u32,
+    pub elitism_min_species_size: usize,
+    pub survival_fraction: f64,
+    pub size_penalty: f64,
+}
+
+impl Default for NeatConfig {
+    fn default() -> Self {
+        Self {
+            population_size: 200,
+            activation: Activation::SteepenedSigmoid,
+            output_activation: Activation::Identity,
+            allow_recurrent: false,
+            state_reset: StateReset::PerGame,
+            weight_init_std: 1.0,
+            weight_limit: 8.0,
+            weight_mutation_rate: 0.05,
+            weight_replace_rate: 0.1,
+            weight_perturb_std: 0.2,
+            add_connection_rate: 0.05,
+            add_connection_attempts: 20,
+            add_node_rate: 0.02,
+            toggle_enable_rate: 0.01,
+            delete_connection_rate: 0.04,
+            delete_node_rate: 0.01,
+            crossover_rate: 0.75,
+            disable_inherited_rate: 0.75,
+            excess_coefficient: 1.0,
+            disjoint_coefficient: 1.0,
+            weight_coefficient: 0.4,
+            small_genome_size: 20,
+            compatibility_threshold: 3.0,
+            target_species: 10,
+            threshold_step: 0.1,
+            threshold_min: 0.1,
+            stagnation_limit: 20,
+            elitism_min_species_size: 5,
+            survival_fraction: 0.2,
+            size_penalty: 0.0001,
+        }
+    }
+}

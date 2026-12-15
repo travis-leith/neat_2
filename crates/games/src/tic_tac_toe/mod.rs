@@ -3,10 +3,8 @@
 //! Cell `i` is bit `i` of a mask, in row order from the top left (0 to 8).
 
 mod oracle;
-mod perfect_player;
 
 pub use oracle::{Entry, Oracle, Value};
-pub use perfect_player::PerfectPlayer;
 
 use arena::{Game, Outcome, Side};
 
@@ -33,6 +31,11 @@ pub fn has_line(mask: u16) -> bool {
 /// The cell indices of the set bits of `mask`, in increasing order.
 pub fn cells(mask: u16) -> impl Iterator<Item = u8> {
     (0..9u8).filter(move |&cell| mask >> cell & 1 == 1)
+}
+
+/// One value for each cell: 1 if the cell is in `mask`, otherwise 0.
+fn cells_as_bits(mask: u16) -> impl Iterator<Item = f64> {
+    (0..9).map(move |cell| f64::from(mask >> cell & 1))
 }
 
 /// A position, stored from the view of the side to move.
@@ -98,6 +101,10 @@ impl Game for TicTacToe {
     type Position = Position;
     type Move = u8;
 
+    const NAME: &'static str = "tic_tac_toe";
+    const INPUT_LEN: usize = 18;
+    const MOVE_COUNT: usize = 9;
+
     fn initial() -> Position {
         Position::EMPTY
     }
@@ -162,6 +169,16 @@ impl Game for TicTacToe {
     fn move_hint() -> &'static str {
         "Keys: q w e / a s d / z x c"
     }
+
+    /// 18 values: inputs 0 to 8 are 1 for each cell of the side to move, and inputs 9 to 17 are 1
+    /// for each cell of the other side. All other values are 0.
+    fn encode(position: Position) -> impl Iterator<Item = f64> {
+        cells_as_bits(position.own).chain(cells_as_bits(position.opp))
+    }
+
+    fn move_from_index(index: usize) -> u8 {
+        index as u8
+    }
 }
 
 #[cfg(test)]
@@ -219,7 +236,7 @@ mod tests {
 
     impl Player<TicTacToe> for Fixed {
         type State = ();
-        fn new_state(&self, _: u64) {}
+        fn reset(&self, _: (), _: u64) {}
         fn select_move(&self, _: Position, _: ()) -> (u8, ()) {
             (self.0, ())
         }
@@ -230,6 +247,22 @@ mod tests {
         // The second player selects the cell that the first player took.
         let (_, end) = play_game::<TicTacToe, _, _>(&Fixed(4), &Fixed(4), 0);
         assert_eq!(end, GameEnd::Disqualified(Side::Second));
+    }
+
+    fn bits(cells: &[usize]) -> Vec<f64> {
+        (0..9)
+            .map(|c| f64::from(u8::from(cells.contains(&c))))
+            .collect()
+    }
+
+    #[test]
+    fn encoding_is_from_the_view_of_the_side_to_move() {
+        // X: 0. O: 8. X to move.
+        assert!(TicTacToe::encode(after(&[0, 8])).eq(bits(&[0]).into_iter().chain(bits(&[8]))));
+        // X: 0, 4. O: 8. O to move.
+        assert!(
+            TicTacToe::encode(after(&[0, 8, 4])).eq(bits(&[8]).into_iter().chain(bits(&[0, 4])))
+        );
     }
 
     #[test]

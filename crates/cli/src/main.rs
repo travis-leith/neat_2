@@ -1,11 +1,19 @@
 #![feature(explicit_tail_calls)]
 #![expect(incomplete_features)]
 
+mod config;
+mod files;
+mod report;
+mod train;
 mod tui;
 
-use arena::RandomPlayer;
+use arena::{Game, RandomPlayer};
 use clap::{Parser, Subcommand, ValueEnum};
-use games::tic_tac_toe::{Oracle, PerfectPlayer, TicTacToe};
+use config::Config;
+use games::tic_tac_toe::{Oracle, TicTacToe};
+use neat::Phenotype;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 use tui::First;
 
 #[derive(Parser)]
@@ -17,9 +25,33 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Play tic-tac-toe against a reference player in the terminal.
+    /// Evolve tic-tac-toe players with NEAT and competitive coevolution.
+    Train {
+        /// A TOML configuration file. Missing parameters get their default values.
+        #[arg(long, conflicts_with = "resume")]
+        config: Option<PathBuf>,
+        /// Continue a run from its checkpoint file.
+        #[arg(long)]
+        resume: Option<PathBuf>,
+        /// Replaces `run.max_generations` of the configuration.
+        #[arg(long)]
+        max_generations: Option<u32>,
+    },
+    /// Show the oracle measures of a saved genome.
+    Eval {
+        genome: PathBuf,
+        /// Games against each reference player.
+        #[arg(long, default_value_t = 1000)]
+        games: u32,
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+    },
+    /// Play tic-tac-toe in the terminal.
     Play {
-        #[arg(long, value_enum, default_value_t = Opponent::Perfect)]
+        /// A saved genome to play against. If it is not given, the opponent is a reference player.
+        #[arg(long)]
+        genome: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = Opponent::Perfect, conflicts_with = "genome")]
         opponent: Opponent,
         /// The side that moves first in each game.
         #[arg(long, value_enum, default_value_t = First::Random)]
@@ -28,6 +60,8 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         seed: u64,
     },
+    /// Show the structure of a saved genome.
+    Inspect { genome: PathBuf },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -36,22 +70,191 @@ enum Opponent {
     Random,
 }
 
-fn main() {
-    match Cli::parse().command {
-        Command::Play {
-            opponent: Opponent::Perfect,
-            first,
-            seed,
-        } => {
+fn read_config(path: Option<&Path>) -> Result<Config, String> {
+    path.map_or(Ok(Config::default()), |path| {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        toml::from_str(&text).map_err(|e| format!("cannot decode {}: {e}", path.display()))
+    })
+}
+
+fn start_run(config: Option<&Path>) -> Result<(Config, train::RunState, PathBuf), String> {
+    let config = read_config(config)?;
+    let dir = config.run.output_dir.join(&config.run.name);
+    if dir.join("checkpoint.json").exists() || dir.join("metrics.jsonl").exists() {
+        return Err(format!(
+            "the run directory {} is in use. Use --resume or change run.name",
+            dir.display()
+        ));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    let text =
+        toml::to_string(&config).map_err(|e| format!("cannot encode the configuration: {e}"))?;
+    std::fs::write(dir.join("config.toml"), text)
+        .map_err(|e| format!("cannot write the configuration: {e}"))?;
+    let state = train::initial_state::<TicTacToe>(&config);
+    Ok((config, state, dir))
+}
+
+fn resume_run(path: &Path) -> Result<(Config, train::RunState, PathBuf), String> {
+    let checkpoint = files::load_checkpoint(path, TicTacToe::NAME)?;
+    let dir = path
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    println!(
+        "Continuing from generation {}.",
+        checkpoint.state.population.generation
+    );
+    Ok((checkpoint.config, checkpoint.state, dir))
+}
+
+fn run_train(
+    config: Option<PathBuf>,
+    resume: Option<PathBuf>,
+    max_generations: Option<u32>,
+) -> Result<(), String> {
+    let (config, state, dir) = match &resume {
+        Some(path) => resume_run(path)?,
+        None => start_run(config.as_deref())?,
+    };
+    let config = Config {
+        run: config::RunConfig {
+            max_generations: max_generations.unwrap_or(config.run.max_generations),
+            ..config.run
+        },
+        ..config
+    };
+    ctrlc::set_handler(|| {
+        println!("\nStopping after this generation.");
+        train::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    })
+    .map_err(|e| format!("cannot set the Ctrl+C handler: {e}"))?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(config.run.threads)
+        .build()
+        .map_err(|e| format!("cannot make the thread pool: {e}"))?;
+    println!(
+        "Run directory: {}. Threads: {}.",
+        dir.display(),
+        pool.current_num_threads()
+    );
+    let oracle = Oracle::new();
+    let ctx = train::Context {
+        config: &config,
+        oracle: &oracle,
+        pool,
+        dir,
+        started: Instant::now(),
+    };
+    let state = train::train::<TicTacToe, _>(state, &ctx)?;
+    train::save_checkpoint::<TicTacToe>(&ctx, &state)?;
+    println!(
+        "Stopped at generation {}. The checkpoint and the champion are in {}.",
+        state.population.generation,
+        ctx.dir.display()
+    );
+    Ok(())
+}
+
+fn run_eval(path: &Path, games: u32, seed: u64) -> Result<(), String> {
+    let file = files::load_genome(path, TicTacToe::NAME)?;
+    let bot = Phenotype::compile(&file.genome, file.state_reset);
+    let oracle = Oracle::new();
+    let config = config::OracleConfig {
+        games,
+        ..config::OracleConfig::default()
+    };
+    let r = report::oracle_report::<TicTacToe, _, _>(&bot, &oracle, &config, seed);
+    let record = |name: &str, x: arena::Record| {
+        println!(
+            "vs {name:7}: {} wins, {} draws, {} losses, {} disqualifications",
+            x.wins, x.draws, x.losses, x.disqualifications
+        )
+    };
+    println!("oracle score ({:?}): {:.4}", r.position_set, r.score);
+    match r.all_positions {
+        Some(score) => println!("all positions:        {score:.4}"),
+        None => println!("all positions:        not available (stateful player)"),
+    }
+    println!("perfect-player games: {:.4}", r.perfect_games);
+    println!("random-player games:  {:.4}", r.random_games);
+    record("perfect", r.vs_perfect);
+    record("random", r.vs_random);
+    Ok(())
+}
+
+fn run_inspect(path: &Path) -> Result<(), String> {
+    let file = files::load_genome(path, TicTacToe::NAME)?;
+    let g = &file.genome;
+    println!(
+        "hidden activation: {:?}. output activation: {:?}. state reset: {:?}.",
+        g.activation, g.output_activation, file.state_reset
+    );
+    println!("nodes ({}):", g.nodes.len());
+    g.nodes
+        .iter()
+        .for_each(|n| println!("  {:4} {:?}", n.id, n.kind));
+    println!(
+        "connections ({} enabled of {}):",
+        g.enabled_connections(),
+        g.connections.len()
+    );
+    println!("  innov  source -> target    weight  enabled  recurrent");
+    g.connections.iter().for_each(|c| {
+        println!(
+            "  {:5}  {:6} -> {:6}  {:8.3}  {:7}  {:9}",
+            c.innovation, c.source, c.target, c.weight, c.enabled, c.recurrent
+        )
+    });
+    Ok(())
+}
+
+fn run_play(
+    genome: Option<PathBuf>,
+    opponent: Opponent,
+    first: First,
+    seed: u64,
+) -> Result<(), String> {
+    match (genome, opponent) {
+        (Some(path), _) => {
+            let file = files::load_genome(&path, TicTacToe::NAME)?;
+            tui::run::<TicTacToe, _>(
+                &Phenotype::compile(&file.genome, file.state_reset),
+                first,
+                seed,
+            );
+        }
+        (None, Opponent::Perfect) => {
             let oracle = Oracle::new();
-            tui::run::<TicTacToe, _>(&PerfectPlayer::new(&oracle), first, seed);
+            tui::run::<TicTacToe, _>(&arena::PerfectPlayer::new(&oracle), first, seed);
         }
+        (None, Opponent::Random) => tui::run::<TicTacToe, _>(&RandomPlayer, first, seed),
+    }
+    Ok(())
+}
+
+fn main() {
+    let result = match Cli::parse().command {
+        Command::Train {
+            config,
+            resume,
+            max_generations,
+        } => run_train(config, resume, max_generations),
+        Command::Eval {
+            genome,
+            games,
+            seed,
+        } => run_eval(&genome, games, seed),
         Command::Play {
-            opponent: Opponent::Random,
+            genome,
+            opponent,
             first,
             seed,
-        } => {
-            tui::run::<TicTacToe, _>(&RandomPlayer, first, seed);
-        }
+        } => run_play(genome, opponent, first, seed),
+        Command::Inspect { genome } => run_inspect(&genome),
+    };
+    if let Err(message) = result {
+        eprintln!("error: {message}");
+        std::process::exit(1);
     }
 }

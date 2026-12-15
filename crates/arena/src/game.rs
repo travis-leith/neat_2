@@ -32,6 +32,13 @@ pub trait Game {
     /// A move from the move index space of the game. A move can be illegal in a position.
     type Move: Copy + Eq + Debug;
 
+    /// A short name of the game, for example in saved files.
+    const NAME: &'static str;
+    /// The length of the position encoding.
+    const INPUT_LEN: usize;
+    /// The size of the move index space.
+    const MOVE_COUNT: usize;
+
     fn initial() -> Self::Position;
 
     fn side_to_move(position: Self::Position) -> Side;
@@ -57,4 +64,10 @@ pub trait Game {
 
     /// A short text that tells the human how to enter a move.
     fn move_hint() -> &'static str;
+
+    /// The position from the view of the side to move, as `INPUT_LEN` numbers.
+    fn encode(position: Self::Position) -> impl Iterator<Item = f64>;
+
+    /// The move for an index in `0..MOVE_COUNT`.
+    fn move_from_index(index: usize) -> Self::Move;
 }
