@@ -1,7 +1,7 @@
 //! The executable form of a genome.
 
 use crate::config::{Activation, StateReset};
-use crate::genome::{ConnectionGene, Genome, NodeKind};
+use crate::genome::{ConnectionGene, Genome, NodeKind, relevant_nodes};
 use arena::{Game, Player};
 use itertools::Itertools;
 use std::collections::{BTreeSet, HashMap};
@@ -74,14 +74,21 @@ impl Phenotype {
             .filter(|n| matches!(n.kind, NodeKind::Input | NodeKind::Bias))
             .map(|n| n.id)
             .collect();
+        // Only nodes that can affect an output are computed. The outputs do not change.
+        let relevant = relevant_nodes(genome);
         let computed: BTreeSet<u32> = genome
             .nodes
             .iter()
-            .filter(|n| matches!(n.kind, NodeKind::Hidden | NodeKind::Output))
+            .filter(|n| {
+                matches!(n.kind, NodeKind::Hidden | NodeKind::Output) && relevant.contains(&n.id)
+            })
             .map(|n| n.id)
             .collect();
-        let enabled: Vec<&ConnectionGene> =
-            genome.connections.iter().filter(|c| c.enabled).collect();
+        let enabled: Vec<&ConnectionGene> = genome
+            .connections
+            .iter()
+            .filter(|c| c.enabled && relevant.contains(&c.target))
+            .collect();
         let forward_incoming: HashMap<u32, Vec<u32>> = enabled
             .iter()
             .filter(|c| !c.recurrent)

@@ -3,8 +3,10 @@
 //! Cell `i` is bit `i` of a mask, in row order from the top left (0 to 8).
 
 mod oracle;
+mod tactics;
 
 pub use oracle::{Entry, Oracle, Value};
+pub use tactics::tactics_task;
 
 use arena::{Game, Outcome, Side};
 
@@ -104,6 +106,7 @@ impl Game for TicTacToe {
     const NAME: &'static str = "tic_tac_toe";
     const INPUT_LEN: usize = 18;
     const MOVE_COUNT: usize = 9;
+    const MAX_SIDE_MOVES: u32 = 5;
 
     fn initial() -> Position {
         Position::EMPTY
@@ -247,6 +250,18 @@ mod tests {
         // The second player selects the cell that the first player took.
         let (_, end) = play_game::<TicTacToe, _, _>(&Fixed(4), &Fixed(4), 0);
         assert_eq!(end, GameEnd::Disqualified(Side::Second));
+    }
+
+    #[test]
+    fn legal_moves_do_not_count_the_illegal_move() {
+        let played = arena::play_game_with::<TicTacToe, _, _>(&Fixed(4), &Fixed(4), 0, (), ());
+        assert_eq!(
+            (
+                played.legal_moves(Side::First),
+                played.legal_moves(Side::Second)
+            ),
+            (1, 0)
+        );
     }
 
     fn bits(cells: &[usize]) -> Vec<f64> {

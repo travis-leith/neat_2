@@ -1,11 +1,12 @@
 //! The training loop. `step` is a pure function of the run state. `train` adds the side effects:
 //! files, terminal output, and the stop signal.
 
-use crate::config::Config;
+use crate::config::{Config, FitnessSource};
 use crate::files::{Checkpoint, GenomeFile, save};
-use crate::report::{OracleReport, oracle_report};
+use crate::report::{OracleReport, oracle_report, oracle_score};
+use arena::oracle::Score;
 use arena::rng::derive_seed;
-use arena::{Game, Oracle};
+use arena::{Game, Oracle, Task};
 use neat::{GenerationReport, Genome, Phenotype, Population, StateReset};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -49,13 +50,18 @@ pub struct ChampionReport {
 pub struct PopulationOracle {
     pub mean: f64,
     pub max: f64,
+    pub legal_mean: f64,
 }
 
 /// The metrics of one generation, without the time measurements.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GenerationResult {
     pub generation: u32,
+    /// The source of the selection fitness. Anything other than coevolution is a diagnostic run.
+    pub fitness_source: FitnessSource,
     pub games: usize,
+    /// The number of positions scored for the supervised fitness. 0 for coevolution.
+    pub positions: usize,
     pub fitness: FitnessStats,
     /// The fraction of coevolution games in which a player of the population was disqualified.
     pub disqualification_rate: f64,
@@ -95,10 +101,29 @@ fn fitness_stats(fitness: &[f64]) -> FitnessStats {
 
 /// One generation: coevolution, oracle measures, and reproduction. Runs on the current `rayon` thread pool.
 /// Returns the next state, the metrics, and the champion.
+/// The selection fitness of each bot, and the coevolution scores (empty for a supervised task).
+/// `task` is `Some` only for a diagnostic run.
+fn fitness_of<G: Game>(
+    bots: &[Phenotype],
+    hall: &[Phenotype],
+    config: &Config,
+    task: Option<&Task<G>>,
+    seed: u64,
+) -> (Vec<f64>, Vec<coevo::Score>) {
+    match task {
+        Some(task) => (bots.par_iter().map(|b| task.score(b)).collect(), Vec::new()),
+        None => {
+            let scores = coevo::evaluate::<G, _>(bots, hall, &config.coevolution, seed);
+            (scores.iter().map(|s| s.fitness()).collect(), scores)
+        }
+    }
+}
+
 pub fn step<G, O>(
     state: RunState,
     config: &Config,
     oracle: &O,
+    task: Option<&Task<G>>,
 ) -> (RunState, GenerationResult, Genome)
 where
     G: Game,
@@ -111,13 +136,13 @@ where
     let seed = derive_seed(config.run.seed, u64::from(population.generation));
     let bots = compile_all(&population.genomes, config.neat.state_reset);
     let hall = compile_all(&hall_of_fame, config.neat.state_reset);
-    let scores = coevo::evaluate::<G, _>(
+    let (fitness, scores) = fitness_of::<G>(
         &bots,
         &hall,
-        &config.coevolution,
+        config,
+        task,
         derive_seed(seed, tag::COEVOLUTION),
     );
-    let fitness: Vec<f64> = scores.iter().map(|s| s.fitness()).collect();
     let champion = (0..fitness.len()).fold(
         0,
         |best, i| if fitness[i] > fitness[best] { i } else { best },
@@ -125,17 +150,24 @@ where
     let oracle_seed = derive_seed(seed, tag::ORACLE);
     let champion_oracle =
         oracle_report::<G, _, _>(&bots[champion], oracle, &config.oracle, oracle_seed);
-    let population_oracle = config.oracle.population.then(|| {
-        let all: Vec<f64> = bots
+    let interval = config.oracle.population_interval;
+    let population_oracle = (interval > 0 && population.generation % interval == 0).then(|| {
+        let all: Vec<Score> = bots
             .par_iter()
-            .map(|bot| oracle_report::<G, _, _>(bot, oracle, &config.oracle, oracle_seed).score)
+            .map(|bot| oracle_score::<G, _, _>(bot, oracle, &config.oracle, oracle_seed))
             .collect();
+        let n = all.len() as f64;
         PopulationOracle {
-            mean: all.iter().sum::<f64>() / all.len() as f64,
-            max: all.iter().copied().fold(0.0, f64::max),
+            mean: all.iter().map(|s| s.fraction()).sum::<f64>() / n,
+            max: all.iter().map(|s| s.fraction()).fold(0.0, f64::max),
+            legal_mean: all.iter().map(|s| s.legal_fraction()).sum::<f64>() / n,
         }
     });
-    let games = 2 * coevo::pairings(bots.len(), hall.len(), &config.coevolution, 0).len();
+    let games = if task.is_some() {
+        0
+    } else {
+        2 * coevo::pairings(bots.len(), hall.len(), &config.coevolution, 0).len()
+    };
     let (player_games, disqualifications) = scores.iter().fold((0u32, 0u32), |(g, d), s| {
         (g + s.record.games(), d + s.record.disqualifications)
     });
@@ -143,14 +175,19 @@ where
     let generation = population.generation;
     let (next, neat_report) =
         population.next(&fitness, &config.neat, derive_seed(seed, tag::REPRODUCTION));
-    let skip = (hall_of_fame.len() + 1).saturating_sub(config.coevolution.hall_of_fame_size);
+    let hof_interval = config.coevolution.hall_of_fame_interval.max(1);
+    let insert = generation % hof_interval == 0;
+    let skip = (hall_of_fame.len() + usize::from(insert))
+        .saturating_sub(config.coevolution.hall_of_fame_size);
     let next_hall = hall_of_fame
         .into_iter()
-        .chain(std::iter::once(champion_genome.clone()))
+        .chain(insert.then(|| champion_genome.clone()))
         .skip(skip)
         .collect();
     let result = GenerationResult {
         generation,
+        fitness_source: config.run.fitness,
+        positions: task.map_or(0, |t| t.cases.len() * bots.len()),
         games,
         fitness: fitness_stats(&fitness),
         disqualification_rate: f64::from(disqualifications) / f64::from(player_games.max(1)),
@@ -177,9 +214,11 @@ where
 /// Set by Ctrl+C. The training loop reads it between generations.
 pub static STOP: AtomicBool = AtomicBool::new(false);
 
-pub struct Context<'a, O> {
+pub struct Context<'a, G: Game, O> {
     pub config: &'a Config,
     pub oracle: &'a O,
+    /// `Some` only for a diagnostic run with a supervised fitness.
+    pub task: Option<Task<G>>,
     pub pool: rayon::ThreadPool,
     pub dir: PathBuf,
     pub started: Instant,
@@ -198,12 +237,13 @@ struct MetricsLine<'a> {
 fn progress(result: &GenerationResult, seconds: f64) -> String {
     let o = &result.champion.oracle;
     format!(
-        "gen {:5} | fitness best {:.3} mean {:.3} | dq {:5.1}% | oracle {:.3} ({:?}) | vs perfect W{} D{} L{} DQ{} | vs random W{} D{} L{} DQ{} | species {:2} | nodes {:.1} | {:.0} games/s",
+        "gen {:5} | fitness best {:.3} mean {:.3} | dq {:5.1}% | oracle {:.3} legal {:.3} ({:?}) | vs perfect W{} D{} L{} DQ{} | vs random W{} D{} L{} DQ{} | species {:2} | conns {:.0} nodes {:.1} | {}",
         result.generation,
         result.fitness.best,
         result.fitness.mean,
         100.0 * result.disqualification_rate,
         o.score,
+        o.legal,
         o.position_set,
         o.vs_perfect.wins,
         o.vs_perfect.draws,
@@ -214,18 +254,23 @@ fn progress(result: &GenerationResult, seconds: f64) -> String {
         o.vs_random.losses,
         o.vs_random.disqualifications,
         result.neat.species,
+        result.neat.connections_mean,
         result.neat.nodes_mean,
-        result.games as f64 / seconds,
+        if result.positions > 0 {
+            format!("{:.0} positions/s", result.positions as f64 / seconds)
+        } else {
+            format!("{:.0} games/s", result.games as f64 / seconds)
+        },
     )
 }
 
-const CSV_HEADER: &str = "generation,elapsed_seconds,seconds,games,games_per_second,\
+const CSV_HEADER: &str = "generation,fitness_source,elapsed_seconds,seconds,games,games_per_second,\
 fitness_best,fitness_mean,fitness_median,disqualification_rate,\
 champion_index,champion_fitness,champion_nodes,champion_connections,\
-oracle_score,oracle_position_set,oracle_all_positions,oracle_perfect_games,oracle_random_games,\
+oracle_score,oracle_legal,oracle_position_set,oracle_all_positions,oracle_perfect_games,oracle_random_games,\
 vs_perfect_wins,vs_perfect_draws,vs_perfect_losses,vs_perfect_disqualifications,\
 vs_random_wins,vs_random_draws,vs_random_losses,vs_random_disqualifications,\
-population_oracle_mean,population_oracle_max,\
+population_oracle_mean,population_oracle_max,population_legal_mean,\
 species,nodes_mean,nodes_max,connections_mean,connections_max,recurrent_mean,recurrent_max,threshold";
 
 /// One CSV row with the scalar metrics of a generation. A missing value is `NA`, as R expects.
@@ -238,8 +283,13 @@ fn csv_row(result: &GenerationResult, elapsed: f64, seconds: f64) -> String {
         .and_then(|v| v.as_str().map(str::to_string))
         .unwrap_or_default();
     let n = &result.neat;
+    let fitness_source = serde_json::to_value(result.fitness_source)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default();
     [
         result.generation.to_string(),
+        fitness_source,
         elapsed.to_string(),
         seconds.to_string(),
         result.games.to_string(),
@@ -253,6 +303,7 @@ fn csv_row(result: &GenerationResult, elapsed: f64, seconds: f64) -> String {
         c.nodes.to_string(),
         c.connections.to_string(),
         o.score.to_string(),
+        o.legal.to_string(),
         position_set,
         optional(o.all_positions),
         o.perfect_games.to_string(),
@@ -267,6 +318,7 @@ fn csv_row(result: &GenerationResult, elapsed: f64, seconds: f64) -> String {
         o.vs_random.disqualifications.to_string(),
         optional(result.population_oracle.as_ref().map(|p| p.mean)),
         optional(result.population_oracle.as_ref().map(|p| p.max)),
+        optional(result.population_oracle.as_ref().map(|p| p.legal_mean)),
         n.species.to_string(),
         n.nodes_mean.to_string(),
         n.nodes_max.to_string(),
@@ -295,7 +347,7 @@ fn append_lines(path: &std::path::Path, header: Option<&str>, line: &str) -> Res
 
 /// Writes the metrics of a generation to `metrics.jsonl` and `metrics.csv`, and the champion to `champion.json`.
 fn record<G: Game>(
-    ctx: &Context<'_, impl Sync>,
+    ctx: &Context<'_, G, impl Sync>,
     result: &GenerationResult,
     champion: Genome,
     seconds: f64,
@@ -321,7 +373,7 @@ fn record<G: Game>(
 }
 
 pub fn save_checkpoint<G: Game>(
-    ctx: &Context<'_, impl Sync>,
+    ctx: &Context<'_, G, impl Sync>,
     state: &RunState,
 ) -> Result<(), String> {
     save(
@@ -330,7 +382,7 @@ pub fn save_checkpoint<G: Game>(
     )
 }
 
-fn out_of_time(ctx: &Context<'_, impl Sync>) -> bool {
+fn out_of_time<G: Game>(ctx: &Context<'_, G, impl Sync>) -> bool {
     ctx.config
         .run
         .max_seconds
@@ -338,13 +390,13 @@ fn out_of_time(ctx: &Context<'_, impl Sync>) -> bool {
 }
 
 /// True if the last progress line is older than the progress interval.
-fn progress_due(ctx: &Context<'_, impl Sync>, last: Option<Instant>) -> bool {
+fn progress_due<G: Game>(ctx: &Context<'_, G, impl Sync>, last: Option<Instant>) -> bool {
     last.is_none_or(|t| t.elapsed().as_secs_f64() >= ctx.config.run.progress_interval_seconds)
 }
 
 fn train_loop<G, O>(
     state: RunState,
-    ctx: &Context<'_, O>,
+    ctx: &Context<'_, G, O>,
     last_progress: Option<Instant>,
 ) -> Result<RunState, String>
 where
@@ -360,7 +412,7 @@ where
     let started = Instant::now();
     let (state, result, champion) = ctx
         .pool
-        .install(|| step::<G, O>(state, ctx.config, ctx.oracle));
+        .install(|| step::<G, O>(state, ctx.config, ctx.oracle, ctx.task.as_ref()));
     let seconds = started.elapsed().as_secs_f64();
     record::<G>(ctx, &result, champion, seconds)?;
     if state.population.generation % ctx.config.run.checkpoint_interval.max(1) == 0 {
@@ -386,7 +438,7 @@ where
 
 /// Runs generations until a stop condition. Writes the metrics and the champion after each generation,
 /// a checkpoint at the configured interval, and at most one progress line in each progress interval.
-pub fn train<G, O>(state: RunState, ctx: &Context<'_, O>) -> Result<RunState, String>
+pub fn train<G, O>(state: RunState, ctx: &Context<'_, G, O>) -> Result<RunState, String>
 where
     G: Game,
     O: Oracle<G> + Sync,
@@ -419,7 +471,7 @@ mod tests {
             },
             oracle: crate::config::OracleConfig {
                 games: 10,
-                population: true,
+                population_interval: 1,
                 ..base.oracle
             },
             ..base
@@ -437,7 +489,8 @@ mod tests {
             .build()
             .expect("thread pool");
         (0..generations).fold((state, Vec::new()), |(state, results), _| {
-            let (state, result, _) = pool.install(|| step::<TicTacToe, _>(state, config, &*ORACLE));
+            let (state, result, _) =
+                pool.install(|| step::<TicTacToe, _>(state, config, &*ORACLE, None));
             (
                 state,
                 results.into_iter().chain(std::iter::once(result)).collect(),
@@ -477,6 +530,29 @@ mod tests {
         let text = include_str!("../../../configs/tic_tac_toe.toml");
         let config: Config = toml::from_str(text).expect("the file is valid");
         assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn supervised_fitness_is_the_task_score_and_plays_no_games() {
+        let config = Config {
+            run: crate::config::RunConfig {
+                fitness: FitnessSource::Tactics,
+                ..small_config(false).run
+            },
+            ..small_config(false)
+        };
+        let task = games::tic_tac_toe::tactics_task(&ORACLE);
+        let state = initial_state::<TicTacToe>(&config);
+        let best = state
+            .population
+            .genomes
+            .iter()
+            .map(|g| task.score(&Phenotype::compile(g, config.neat.state_reset)))
+            .fold(0.0, f64::max);
+        let (_, result, _) = step::<TicTacToe, _>(state, &config, &*ORACLE, Some(&task));
+        assert_eq!(result.games, 0);
+        assert_eq!(result.fitness.best, best);
+        assert_eq!(result.fitness_source, FitnessSource::Tactics);
     }
 
     #[test]

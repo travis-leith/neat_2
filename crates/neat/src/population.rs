@@ -1,7 +1,7 @@
 //! The population, speciation, and reproduction.
 
 use crate::config::NeatConfig;
-use crate::genome::{Genome, Innovations, crossover, distance, mutate};
+use crate::genome::{Genome, Innovations, NodeKind, crossover, distance, mutate, relevant_nodes};
 use arena::rng::{below, chance, derive_seed};
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -209,12 +209,35 @@ fn make_child(
     }
 }
 
-/// The selection fitness: the rewarded fitness times `1 - size_penalty * enabled connections`, but not less than 0.
+/// The size of a genome for the size penalty: the hidden nodes and the enabled connections of the
+/// compiled network, so only the structure that can affect an output (see `relevant_nodes`).
+fn size(genome: &Genome) -> f64 {
+    let relevant = relevant_nodes(genome);
+    let connections = genome
+        .connections
+        .iter()
+        .filter(|c| c.enabled && relevant.contains(&c.target))
+        .count();
+    let hidden = genome
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Hidden && relevant.contains(&n.id))
+        .count();
+    (connections + hidden) as f64
+}
+
+/// The selection fitness: the rewarded fitness times `1 - size_penalty * excess`, but not less than 0.
+/// `excess` is the size of the genome above `size_penalty_threshold`, or 0 if it is not above.
+/// Below the threshold, size has no effect on selection, so the penalty cannot push networks smaller
+/// than the threshold.
 fn penalised(fitness: &[f64], genomes: &[Genome], config: &NeatConfig) -> Vec<f64> {
     fitness
         .iter()
         .zip(genomes)
-        .map(|(f, g)| f * (1.0 - config.size_penalty * g.enabled_connections() as f64).max(0.0))
+        .map(|(f, g)| {
+            let excess = (size(g) - config.size_penalty_threshold).max(0.0);
+            f * (1.0 - config.size_penalty * excess).max(0.0)
+        })
         .collect()
 }
 
@@ -344,11 +367,13 @@ impl Population {
                 stagnant: *stagnant,
             })
             .collect();
+        // A relative change works at every scale of the threshold. A fixed step jumped between
+        // "one species" and "a species for each genome" when the threshold was smaller than the step.
         let next_threshold = match groups.len().cmp(&config.target_species) {
             std::cmp::Ordering::Less => {
-                (threshold - config.threshold_step).max(config.threshold_min)
+                (threshold / config.threshold_factor).max(config.threshold_min)
             }
-            std::cmp::Ordering::Greater => threshold + config.threshold_step,
+            std::cmp::Ordering::Greater => threshold * config.threshold_factor,
             std::cmp::Ordering::Equal => threshold,
         };
         (
@@ -377,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn size_penalty_lowers_the_fitness_of_a_larger_genome() {
+    fn size_penalty_applies_only_above_the_threshold() {
         let small = Genome::initial(2, 1, &NeatConfig::default(), 0);
         let large = Genome {
             connections: small
@@ -390,12 +415,53 @@ mod tests {
         };
         let config = NeatConfig {
             size_penalty: 0.01,
+            size_penalty_threshold: 4.0,
             ..NeatConfig::default()
         };
+        // Sizes 3 and 6, threshold 4: only the large genome is 2 above the threshold.
+        let fitness = penalised(&[1.0, 1.0], &[small.clone(), large.clone()], &config);
+        assert_eq!(fitness[0], 1.0);
+        assert!((fitness[1] - 0.98).abs() < 1e-12);
+        // All genomes below the threshold: no penalty.
         assert_eq!(
-            penalised(&[1.0, 1.0], &[small, large], &config),
-            vec![0.97, 0.94]
+            penalised(&[1.0, 1.0], &[small.clone(), small], &config),
+            vec![1.0, 1.0]
         );
+    }
+
+    #[test]
+    fn size_counts_only_structure_that_can_affect_an_output() {
+        let g = Genome::initial(1, 1, &NeatConfig::default(), 0);
+        // Split 0 -> 2 with node 3, then add node 4 with only an incoming connection from the input.
+        let (split, _) = crate::genome::add_node(g, Innovations::new(3, 2), 0);
+        let dangling = Genome {
+            nodes: split
+                .nodes
+                .iter()
+                .copied()
+                .chain(once(crate::genome::NodeGene {
+                    id: 4,
+                    kind: NodeKind::Hidden,
+                }))
+                .collect(),
+            connections: split
+                .connections
+                .iter()
+                .copied()
+                .chain(once(crate::genome::ConnectionGene {
+                    innovation: 9,
+                    source: 0,
+                    target: 4,
+                    weight: 1.0,
+                    enabled: true,
+                    recurrent: false,
+                }))
+                .collect(),
+            ..split.clone()
+        };
+        // Relevant: 1 -> 2 (bias), 0 -> 3, 3 -> 2, and node 3. Node 4 and 0 -> 4 do not count.
+        assert_eq!(size(&split), 4.0);
+        assert_eq!(size(&dangling), 4.0);
     }
 
     #[test]

@@ -2,6 +2,13 @@
 # A missing parameter gets its default value. An unknown parameter is an error.
 
 [run]
+# The source of the selection fitness:
+#   coevolution - games between evolved players (the purpose of the project). The oracle has no effect on selection.
+#   tactics     - diagnostic only: the fraction of correct moves on the positions with an immediate win or a single
+#                 threat to block. The correct moves come from the rules of the game.
+#   oracle      - diagnostic only: the fraction of perfect moves on all reachable positions.
+# A diagnostic run shows what NEAT can learn with direct supervision, for comparison with coevolution.
+fitness = "coevolution"
 # The run directory is <output_dir>/<name>. It holds config.toml, metrics.jsonl, metrics.csv, champion.json,
 # and checkpoint.json.
 name = "tic_tac_toe"
@@ -25,20 +32,38 @@ progress_interval_seconds = 1.0
 # The number of opponents that each genome selects from the population. Each pairing plays two games,
 # one with each side first. Both genomes of a pairing get points. A value of at least
 # population_size - 1 gives a full round robin.
-population_opponents = 10
+population_opponents = 30
 # The number of opponents that each genome selects from the hall of fame.
 hall_of_fame_opponents = 5
-# The maximum size of the hall of fame. The champion of each generation goes in. The oldest genome leaves first.
+# The maximum size of the hall of fame. The oldest genome leaves first.
 hall_of_fame_size = 50
+# The champion goes into the hall of fame after each N generations. With 10 and a size of 50, the hall of
+# fame covers the last 500 generations.
+hall_of_fame_interval = 10
+# The number of uniformly random legal moves at the start of each pairing is uniform in
+# opening_plies_min..=opening_plies_max. Both games of a pairing start from the same opening, with the sides
+# exchanged. The bots stay deterministic, but they meet more positions. The opening moves get no legal-move
+# points. 0 and 0 means that all games start from the empty board.
+opening_plies_min = 5
+opening_plies_max = 5
 
 # Points for each way a game can end. The rewarded fitness is the mean points for each game.
 # Points must not be negative.
 [coevolution.points]
 win = 1.0
 draw = 0.5
-loss = 0.1
+loss = 0.2
 win_by_disqualification = 1.0
 loss_by_disqualification = 0.0
+# Points for each legal move in a lost game (a loss or a disqualification). A won or drawn game always gets
+# the maximum: legal_move * 5 for tic-tac-toe (the most moves of one side). Thus a longer game never gives more
+# points than a win. The run does not start unless draw > loss + legal_move * 5 and
+# loss > loss_by_disqualification + legal_move * 5, so the order of the outcomes never changes.
+legal_move = 0.03
+# Extra points for a win (not a win by disqualification) for each of the winner's own moves fewer than the most
+# moves of one side (5 for tic-tac-toe). A faster win gets more points, so taking a win at once is rewarded.
+# The moves of a random opening are not counted. It only adds to a win, so the order of the outcomes stays.
+win_speed = 0.0
 
 [oracle]
 # The positions that the oracle score uses:
@@ -49,13 +74,14 @@ loss_by_disqualification = 0.0
 position_set = "auto"
 # The number of games against each reference player (method B, and the win, draw, and loss rates).
 games = 100
-# If true, the system also calculates the oracle score of each genome. This costs more time.
-population = false
+# The system calculates the oracle score and the legal-move fraction of each genome after each N generations,
+# for monitoring (metrics.csv: population_oracle_mean, population_oracle_max, population_legal_mean). 0 means never.
+population_interval = 50
 
 [neat]
-population_size = 200
+population_size = 500
 # The activation function of hidden nodes: steepened_sigmoid, sigmoid, tanh, relu, or identity.
-activation = "steepened_sigmoid"
+activation = "relu"
 # The activation function of output nodes (the same options). With identity, the bot compares the
 # weighted sums of the output nodes, so that a saturated output function cannot make equal outputs.
 output_activation = "identity"
@@ -68,28 +94,37 @@ state_reset = "per_game"
 weight_init_std = 1.0
 # Weights stay in [-weight_limit, weight_limit].
 weight_limit = 8.0
-# The probability that each weight of a child changes. Each weight is examined on its own.
-weight_mutation_rate = 0.05
+# The mean number of changed weights for each child. Each enabled weight changes with probability
+# weight_mutations / enabled connections, so the number does not depend on the genome size.
+weight_mutations = 5.0
 # The probability that a changed weight gets a new random value. Otherwise it gets a small change.
 weight_replace_rate = 0.1
 # The standard deviation of a small weight change.
-weight_perturb_std = 0.2
+weight_perturb_std = 0.5
 # The probability of the add-connection mutation.
-add_connection_rate = 0.05
+add_connection_rate = 0.03
 # The number of random node pairs that add-connection tries before it stops.
 add_connection_attempts = 20
 # The probability of the add-node mutation.
 add_node_rate = 0.02
-# The probability that one random connection is enabled or disabled.
-toggle_enable_rate = 0.01
-# The probability that one random connection gene is removed.
-delete_connection_rate = 0.04
-# The probability that one random hidden node is removed, with all its connections.
-delete_node_rate = 0.01
+# The probability that one random enabled connection is disabled. 0 by default, as in standard NEAT: then a
+# connection is disabled only when add node splits it. With a disable mutation, selection can make networks
+# smaller on a fitness plateau until they lose the rules of the game.
+disable_rate = 0.0
+# The probability that one random disabled connection is enabled again. A forward connection that would
+# make a cycle stays disabled.
+enable_rate = 0.01
+# The probability that one random disabled connection gene is removed. The network does not change.
+prune_connection_rate = 0.05
+# The probability that one random hidden node that cannot affect an output is removed, with all its
+# connections. The network does not change.
+prune_node_rate = 0.05
 # The probability that a child comes from two parents. Otherwise it is a copy of one parent with mutations.
 crossover_rate = 0.75
-# The probability that a gene is disabled in the child if it is disabled in either parent.
-disable_inherited_rate = 0.75
+# A gene that is disabled in only one parent is disabled in the child with this probability. A gene that is
+# disabled in both parents stays disabled. With 0.5, crossover does not change the fraction of genomes that
+# have a gene disabled. A higher value lets disabled genes spread through the population without selection.
+disable_inherited_rate = 0.5
 # Compatibility distance: excess * E / N + disjoint * D / N + weight * W.
 excess_coefficient = 1.0
 disjoint_coefficient = 1.0
@@ -98,16 +133,20 @@ weight_coefficient = 0.4
 small_genome_size = 20
 # The start value of the compatibility threshold.
 compatibility_threshold = 3.0
-# The threshold changes by threshold_step after each generation, towards target_species species.
+# After each generation, the threshold is multiplied by threshold_factor (too many species) or divided by it
+# (too few species), towards target_species species. It does not go below threshold_min.
 target_species = 10
-threshold_step = 0.1
-threshold_min = 0.1
+threshold_factor = 1.1
+threshold_min = 0.01
 # A species without improvement for this number of generations gets no children. The species with the best genome stays.
 stagnation_limit = 20
 # The best genome of a species with at least this number of members goes to the next generation without change.
 elitism_min_species_size = 5
 # The fraction of each species, from the best genome down, that can be a parent.
 survival_fraction = 0.2
-# Selection uses the rewarded fitness times (1 - size_penalty * enabled connections). 0 means no penalty.
-# The metrics show the rewarded fitness without the penalty.
-size_penalty = 0.0001
+# Selection uses the rewarded fitness times (1 - size_penalty * excess). The size of a genome is the number of
+# hidden nodes and enabled connections that can affect an output. The excess is the size above
+# size_penalty_threshold, or 0. Below the threshold, size has no effect on selection. 0 means no penalty.
+# The metrics show the rewarded fitness without the penalty. The initial tic-tac-toe genome has size 171.
+size_penalty = 0.001
+size_penalty_threshold = 500.0

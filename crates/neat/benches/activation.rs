@@ -74,7 +74,8 @@ fn bench(c: &mut Criterion) {
     });
     // Two large genomes with many disabled genes, as in a long run.
     let config = NeatConfig {
-        toggle_enable_rate: 0.5,
+        disable_rate: 0.5,
+        enable_rate: 0.5,
         ..NeatConfig::default()
     };
     let large = |seed| {

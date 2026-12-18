@@ -1,0 +1,19 @@
+# Long run: can standard NEAT find non-linear hidden structure given enough time?
+# relu hidden nodes (the add-node split is then exactly neutral for non-negative inputs), more structural
+# mutation, and room to grow. Fitness: oracle. Stops after 6 hours, or at a perfect oracle score.
+
+[run]
+fitness = "oracle"
+name = "long_relu_oracle"
+threads = 8
+max_generations = 100000000
+max_seconds = 21600
+target_oracle_score = 1.0
+checkpoint_interval = 500
+progress_interval_seconds = 60
+
+[neat]
+activation = "relu"
+add_connection_rate = 0.03
+add_node_rate = 0.02
+size_penalty_threshold = 500.0

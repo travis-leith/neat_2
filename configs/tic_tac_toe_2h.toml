@@ -1,9 +1,10 @@
-# A long run: 2 hours, or less if the champion plays a perfect move in all positions.
+# A long run with the defaults: 2 hours, or less if the champion plays a perfect move in all positions.
 # Parameters that are not here have their defaults (see tic_tac_toe.toml).
 
 [run]
-name = "tic_tac_toe_2h"
+name = "long_no_disable"
 max_generations = 100000000
 max_seconds = 7200
 target_oracle_score = 1.0
-checkpoint_interval = 100
+checkpoint_interval = 500
+progress_interval_seconds = 10

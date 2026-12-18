@@ -1,0 +1,12 @@
+# Diagnostic run: NEAT with a supervised fitness (tactics) instead of coevolution. It shows what NEAT can learn
+# with direct supervision and the default settings. All other parameters have their defaults.
+
+[run]
+fitness = "tactics"
+name = "diagnostic_tactics"
+threads = 8
+max_generations = 100000000
+max_seconds = 600
+target_oracle_score = 1.0
+checkpoint_interval = 500
+progress_interval_seconds = 60

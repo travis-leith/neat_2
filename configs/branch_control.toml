@@ -1,0 +1,70 @@
+# Branch of runs/long_oracle_threshold_factor from its checkpoint (generation 38,572): control.
+# Run with: cargo run --release -- train --resume runs/long_oracle_threshold_factor/checkpoint.json --config <this file>
+
+[run]
+fitness = "oracle"
+name = "branch_control"
+seed = 0
+threads = 8
+max_generations = 100000000
+max_seconds = 3600
+target_oracle_score = 1.0
+checkpoint_interval = 500
+output_dir = "runs"
+progress_interval_seconds = 60
+
+[coevolution]
+population_opponents = 30
+hall_of_fame_opponents = 5
+hall_of_fame_size = 50
+hall_of_fame_interval = 10
+opening_plies_min = 5
+opening_plies_max = 5
+
+[coevolution.points]
+win = 1.0
+draw = 0.5
+loss = 0.2
+win_by_disqualification = 1.0
+loss_by_disqualification = 0.0
+legal_move = 0.03
+win_speed = 0.0
+
+[oracle]
+position_set = "auto"
+games = 100
+population_interval = 50
+
+[neat]
+population_size = 500
+activation = "relu"
+output_activation = "identity"
+allow_recurrent = false
+state_reset = "per_game"
+weight_init_std = 1.0
+weight_limit = 8.0
+weight_mutations = 5.0
+weight_replace_rate = 0.1
+weight_perturb_std = 0.5
+add_connection_rate = 0.03
+add_connection_attempts = 20
+add_node_rate = 0.02
+disable_rate = 0.0
+enable_rate = 0.01
+prune_connection_rate = 0.05
+prune_node_rate = 0.05
+crossover_rate = 0.75
+disable_inherited_rate = 0.5
+excess_coefficient = 1.0
+disjoint_coefficient = 1.0
+weight_coefficient = 0.4
+small_genome_size = 20
+compatibility_threshold = 3.0
+target_species = 10
+threshold_factor = 1.1
+threshold_min = 0.01
+stagnation_limit = 20
+elitism_min_species_size = 5
+survival_fraction = 0.2
+size_penalty = 0.001
+size_penalty_threshold = 500.0

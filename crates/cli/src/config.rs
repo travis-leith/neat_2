@@ -5,9 +5,22 @@ use neat::NeatConfig;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Where the selection fitness comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FitnessSource {
+    /// Competitive coevolution: games between evolved players. The oracle has no effect on selection.
+    Coevolution,
+    /// Diagnostic only: the fraction of correct moves on the tactics task of the game.
+    Tactics,
+    /// Diagnostic only: the fraction of perfect moves on all reachable positions.
+    Oracle,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunConfig {
+    pub fitness: FitnessSource,
     pub name: String,
     pub seed: u64,
     pub threads: usize,
@@ -22,6 +35,7 @@ pub struct RunConfig {
 impl Default for RunConfig {
     fn default() -> Self {
         Self {
+            fitness: FitnessSource::Coevolution,
             name: "tic_tac_toe".to_string(),
             seed: 0,
             threads: 0,
@@ -54,7 +68,8 @@ pub enum PositionSet {
 pub struct OracleConfig {
     pub position_set: PositionSet,
     pub games: u32,
-    pub population: bool,
+    /// The system calculates the oracle score of each genome after each N generations. 0 means never.
+    pub population_interval: u32,
 }
 
 impl Default for OracleConfig {
@@ -62,7 +77,7 @@ impl Default for OracleConfig {
         Self {
             position_set: PositionSet::Auto,
             games: 100,
-            population: false,
+            population_interval: 50,
         }
     }
 }

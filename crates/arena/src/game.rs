@@ -28,9 +28,9 @@ pub enum Outcome {
 ///
 /// Positions are immutable values. A move gives a new position.
 pub trait Game {
-    type Position: Copy + Debug;
+    type Position: Copy + Debug + Send + Sync;
     /// A move from the move index space of the game. A move can be illegal in a position.
-    type Move: Copy + Eq + Debug;
+    type Move: Copy + Eq + Debug + Send + Sync;
 
     /// A short name of the game, for example in saved files.
     const NAME: &'static str;
@@ -38,6 +38,8 @@ pub trait Game {
     const INPUT_LEN: usize;
     /// The size of the move index space.
     const MOVE_COUNT: usize;
+    /// The maximum number of moves that one side can make in one game.
+    const MAX_SIDE_MOVES: u32;
 
     fn initial() -> Self::Position;
 

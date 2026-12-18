@@ -71,6 +71,12 @@ Each entry has its own search, with no shared memo. The total work is a few mill
 
 The tic-tac-toe `Oracle` implements the `arena::Oracle` trait (project design, section 2.2). Its iterator over reachable non-terminal positions walks the table in index order. Thus the order is deterministic.
 
+## 4a. Tactics task
+
+Satisfies: FR-R6 (project requirements).
+
+`tactics_task` gives a diagnostic task: each reachable non-terminal position in which the side to move has an immediate win, or the other side has exactly one immediate win. The correct moves are the winning cells, or else the one blocking cell. They come from the lines of the game, not from the minimax solution. The oracle supplies only the list of reachable positions.
+
 ## 5. Reference players
 
 Satisfies: FR-PL4.

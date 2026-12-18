@@ -9,8 +9,8 @@ mod tui;
 
 use arena::{Game, RandomPlayer};
 use clap::{Parser, Subcommand, ValueEnum};
-use config::Config;
-use games::tic_tac_toe::{Oracle, TicTacToe};
+use config::{Config, FitnessSource};
+use games::tic_tac_toe::{Oracle, TicTacToe, tactics_task};
 use neat::Phenotype;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -27,8 +27,9 @@ struct Cli {
 enum Command {
     /// Evolve tic-tac-toe players with NEAT and competitive coevolution.
     Train {
-        /// A TOML configuration file. Missing parameters get their default values.
-        #[arg(long, conflicts_with = "resume")]
+        /// A TOML configuration file. Missing parameters get their default values. With --resume, the run
+        /// continues from the checkpoint with this configuration, in the run directory of this configuration.
+        #[arg(long)]
         config: Option<PathBuf>,
         /// Continue a run from its checkpoint file.
         #[arg(long)]
@@ -78,8 +79,8 @@ fn read_config(path: Option<&Path>) -> Result<Config, String> {
     })
 }
 
-fn start_run(config: Option<&Path>) -> Result<(Config, train::RunState, PathBuf), String> {
-    let config = read_config(config)?;
+/// Makes the run directory of `config` and writes the configuration into it. The directory must not be in use.
+fn new_run_dir(config: &Config) -> Result<PathBuf, String> {
     let dir = config.run.output_dir.join(&config.run.name);
     if dir.join("checkpoint.json").exists() || dir.join("metrics.jsonl").exists() {
         return Err(format!(
@@ -92,8 +93,28 @@ fn start_run(config: Option<&Path>) -> Result<(Config, train::RunState, PathBuf)
         toml::to_string(&config).map_err(|e| format!("cannot encode the configuration: {e}"))?;
     std::fs::write(dir.join("config.toml"), text)
         .map_err(|e| format!("cannot write the configuration: {e}"))?;
+    Ok(dir)
+}
+
+fn start_run(config: Option<&Path>) -> Result<(Config, train::RunState, PathBuf), String> {
+    let config = read_config(config)?;
+    let dir = new_run_dir(&config)?;
     let state = train::initial_state::<TicTacToe>(&config);
     Ok((config, state, dir))
+}
+
+/// Continues from a checkpoint with a new configuration, in the run directory of that configuration.
+/// The random numbers come from the new seed and the generation number.
+fn branch_run(path: &Path, config: &Path) -> Result<(Config, train::RunState, PathBuf), String> {
+    let checkpoint = files::load_checkpoint(path, TicTacToe::NAME)?;
+    let config = read_config(Some(config))?;
+    let dir = new_run_dir(&config)?;
+    println!(
+        "Continuing from generation {} of {} with a new configuration.",
+        checkpoint.state.population.generation,
+        path.display()
+    );
+    Ok((config, checkpoint.state, dir))
 }
 
 fn resume_run(path: &Path) -> Result<(Config, train::RunState, PathBuf), String> {
@@ -113,9 +134,10 @@ fn run_train(
     resume: Option<PathBuf>,
     max_generations: Option<u32>,
 ) -> Result<(), String> {
-    let (config, state, dir) = match &resume {
-        Some(path) => resume_run(path)?,
-        None => start_run(config.as_deref())?,
+    let (config, state, dir) = match (&resume, &config) {
+        (Some(path), Some(config)) => branch_run(path, config)?,
+        (Some(path), None) => resume_run(path)?,
+        (None, _) => start_run(config.as_deref())?,
     };
     let config = Config {
         run: config::RunConfig {
@@ -124,6 +146,10 @@ fn run_train(
         },
         ..config
     };
+    config
+        .coevolution
+        .check(TicTacToe::MAX_SIDE_MOVES)
+        .map_err(|e| format!("invalid coevolution settings: {e}"))?;
     ctrlc::set_handler(|| {
         println!("\nStopping after this generation.");
         train::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -139,9 +165,22 @@ fn run_train(
         pool.current_num_threads()
     );
     let oracle = Oracle::new();
+    let task = match config.run.fitness {
+        FitnessSource::Coevolution => None,
+        FitnessSource::Tactics => Some(tactics_task(&oracle)),
+        FitnessSource::Oracle => Some(arena::Task::from_oracle(&oracle)),
+    };
+    if let Some(task) = &task {
+        println!(
+            "Diagnostic run: the fitness is {:?} on {} positions, not coevolution.",
+            config.run.fitness,
+            task.cases.len()
+        );
+    }
     let ctx = train::Context {
         config: &config,
         oracle: &oracle,
+        task,
         pool,
         dir,
         started: Instant::now(),

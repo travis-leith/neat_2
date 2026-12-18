@@ -264,7 +264,7 @@ mod tests {
     fn perfect_player_scores_one_and_random_player_scores_less() {
         let perfect = arena::PerfectPlayer::new(&*ORACLE);
         let all = arena::oracle::score_positions::<TicTacToe, _, _>(&perfect, &*ORACLE);
-        assert_eq!((all.perfect, all.total), (4_520, 4_520));
+        assert_eq!((all.perfect, all.legal, all.total), (4_520, 4_520, 4_520));
         let games = arena::oracle::score_games::<TicTacToe, _, _, _>(
             &arena::RandomPlayer,
             &perfect,

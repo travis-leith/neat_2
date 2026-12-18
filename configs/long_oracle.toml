@@ -1,0 +1,12 @@
+# Long diagnostic run: NEAT with the oracle fitness (supervised) and the current defaults, all threads.
+# Question: with speciation that settles near target_species, does the best score keep rising past 0.87?
+# Stops after 2 hours, or at a perfect oracle score.
+
+[run]
+fitness = "oracle"
+name = "long_oracle_threshold_factor"
+max_generations = 100000000
+max_seconds = 7200
+target_oracle_score = 1.0
+checkpoint_interval = 500
+progress_interval_seconds = 60

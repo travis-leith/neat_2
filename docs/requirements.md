@@ -100,15 +100,16 @@ The project has these goals:
 
 ### 4.3 Rewarded fitness: competitive coevolution
 
-- **FR-C1** Rewarded fitness must come only from games between evolved players. The oracle must not have an effect on selection.
+- **FR-C1** In a coevolution run, rewarded fitness must come only from games between evolved players. The oracle must not have an effect on selection. Diagnostic runs (FR-R6) are the only exception.
 - **FR-C2** The system must support these opponent selection methods:
   - full round robin in the population,
   - a random sample of K opponents from the population,
   - a sample of opponents from the hall of fame,
   - a combination of the above, with configurable weights.
 - **FR-C3** Each pairing must play both colours (each player starts once), to remove first-move bias.
-- **FR-C4** Points for win, draw, loss, win by disqualification of the opponent, and loss by disqualification must be configurable.
+- **FR-C4** Points for win, draw, loss, win by disqualification of the opponent, and loss by disqualification must be configurable. A lost game (a loss or a disqualification) must also get configurable points for each legal move of the player, and a win must get configurable extra points for each move fewer than the maximum (a faster win). A longer game must never give more points than a win, and the order win > draw > loss > loss by disqualification must stay true for all game lengths. The system must not start a run with points that break this rule.
 - **FR-C5** The hall of fame must have a configurable maximum size and a configurable insertion rule (for example, the champion of each generation).
+- **FR-C6** The system must support a configurable range for the number of random legal moves at the start of each pairing. Both games of a pairing must start from the same opening, with the sides exchanged. The opening must come only from the rules of the game (uniform random legal moves), not from the oracle. The players stay deterministic.
 
 ### 4.4 Oracle score
 
@@ -118,16 +119,18 @@ The project has these goals:
   - only positions that the genome reaches in games against the perfect player, with a different seed for each game (default for a stateful player),
   - only positions that the genome reaches in games against the random player.
 - **FR-O3** The system must also report the results of the genome against the perfect player and the random player (win, draw, loss, and disqualification rates).
-- **FR-O4** The system must calculate the oracle score for each generation for at least the champion. The configuration must allow the oracle score for the full population (for analysis, at more cost).
+- **FR-O4** The system must calculate the oracle score for each generation for at least the champion. It must also calculate the oracle score of each genome of the population at a configurable interval, and report the mean and the maximum. The champion changes in each generation, so its score is noisy. The population scores show the trend.
+- **FR-O7** Next to each oracle score, the system must report the fraction of legal moves on the same positions. Legality comes from the rules of the game, not from the oracle.
 - **FR-O5** For a stateful player, the "all reachable positions" set is not available, because its move in a position can depend on the earlier moves. The oracle score must then use only positions along played games. The system must report which position set it used.
 
 ### 4.5 Training run control
 
 - **FR-R1** A run must use one master seed. All random numbers must come from this seed, so that a run is reproducible.
 - **FR-R2** A run must stop on a configurable condition: maximum number of generations, maximum wall-clock time, or a target oracle score.
-- **FR-R3** The system must save checkpoints at a configurable interval. A run must be able to continue from a checkpoint.
+- **FR-R3** The system must save checkpoints at a configurable interval. A run must be able to continue from a checkpoint. A run must also be able to continue from a checkpoint with a different configuration, in a new run directory (a branch), so that settings can be changed during a run.
 - **FR-R4** The user must be able to stop a run safely with Ctrl+C. The system must then write a final checkpoint.
 - **FR-R5** All run parameters must come from one configuration file. Each parameter must have a documented default.
+- **FR-R6** For diagnosis, a run can use a supervised fitness instead of coevolution: the fraction of correct moves on a task of the game (for example, the perfect moves of the oracle). The run must use the same training loop, metrics, and files as a coevolution run, so that the results are comparable. The configuration and each metrics record must state the fitness source, so that a diagnostic run cannot be mistaken for a coevolution run.
 
 ### 4.6 Metrics and logging
 

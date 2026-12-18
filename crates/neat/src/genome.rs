@@ -43,16 +43,10 @@ pub struct ConnectionGene {
 pub struct Genome {
     /// The activation function of hidden nodes.
     pub activation: Activation,
-    /// The activation function of output nodes. Files from before this field have outputs with
-    /// the default hidden activation.
-    #[serde(default = "steepened_sigmoid")]
+    /// The activation function of output nodes.
     pub output_activation: Activation,
     pub nodes: Vec<NodeGene>,
     pub connections: Vec<ConnectionGene>,
-}
-
-const fn steepened_sigmoid() -> Activation {
-    Activation::SteepenedSigmoid
 }
 
 /// The innovation history. The maps hold only the changes of the current generation.
@@ -136,8 +130,9 @@ mod tag {
     pub const ADD_CONNECTION: u64 = 3;
     pub const TOGGLE: u64 = 4;
     pub const DECIDE: u64 = 5;
-    pub const DELETE_CONNECTION: u64 = 6;
-    pub const DELETE_NODE: u64 = 7;
+    pub const PRUNE_CONNECTION: u64 = 6;
+    pub const PRUNE_NODE: u64 = 7;
+    pub const ENABLE: u64 = 8;
 }
 
 fn sorted_connections(connections: impl Iterator<Item = ConnectionGene>) -> Vec<ConnectionGene> {
@@ -192,6 +187,21 @@ impl Graph {
         false
     }
 
+    /// All nodes that have a path from one of `start`, including `start`.
+    // Performance exception: see `reaches`.
+    fn reachable_from(&self, start: impl Iterator<Item = u32>) -> HashSet<u32> {
+        let mut stack: Vec<u32> = start.collect();
+        let mut seen: HashSet<u32> = stack.iter().copied().collect();
+        while let Some(node) = stack.pop() {
+            self.0.get(&node).into_iter().flatten().for_each(|&next| {
+                if seen.insert(next) {
+                    stack.push(next);
+                }
+            });
+        }
+        seen
+    }
+
     /// True if a new edge from `source` to `target` makes a cycle. An edge from a node to the same node is a cycle.
     fn creates_cycle(&self, source: u32, target: u32) -> bool {
         source == target || self.reaches(target, source)
@@ -202,6 +212,24 @@ impl Graph {
         self.0.entry(source).or_default().push(target);
         self
     }
+}
+
+/// The nodes that can affect an output: the outputs, and all nodes with a path of enabled connections
+/// (forward or recurrent) to an output. Other nodes have no effect on the moves of the network.
+pub fn relevant_nodes(genome: &Genome) -> HashSet<u32> {
+    let reversed = Graph::new(
+        genome
+            .connections
+            .iter()
+            .filter(|c| c.enabled)
+            .map(|c| (c.target, c.source)),
+    );
+    let outputs = genome
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Output)
+        .map(|n| n.id);
+    reversed.reachable_from(outputs)
 }
 
 /// True if a new edge from `source` to `target` makes a cycle with `edges`.
@@ -307,9 +335,11 @@ impl Genome {
     }
 }
 
-/// Each weight changes with probability `weight_mutation_rate`. A changed weight gets a new random
-/// value with probability `weight_replace_rate`, or else a small change.
+/// Each enabled weight changes with probability `weight_mutations / enabled connections`, so a child
+/// gets on average `weight_mutations` changed weights, independent of the genome size. A changed
+/// weight gets a new random value with probability `weight_replace_rate`, or else a small change.
 fn mutate_weights(genome: Genome, config: &NeatConfig, seed: u64) -> Genome {
+    let rate = (config.weight_mutations / genome.enabled_connections().max(1) as f64).min(1.0);
     let connections = genome
         .connections
         .into_iter()
@@ -317,7 +347,7 @@ fn mutate_weights(genome: Genome, config: &NeatConfig, seed: u64) -> Genome {
         .map(|(i, c)| {
             let s = derive_seed(seed, i as u64);
             let weight = match (
-                chance(derive_seed(s, 2), config.weight_mutation_rate),
+                c.enabled && chance(derive_seed(s, 2), rate),
                 chance(derive_seed(s, 0), config.weight_replace_rate),
             ) {
                 (false, _) => c.weight,
@@ -460,58 +490,88 @@ pub fn add_node(genome: Genome, innovations: Innovations, seed: u64) -> (Genome,
     }
 }
 
-/// Disables an enabled connection, or enables a disabled connection if this makes no forward cycle.
-fn toggle_connection(genome: Genome, seed: u64) -> Genome {
-    let index = below(seed, genome.connections.len() as u64) as usize;
-    let c = genome.connections[index];
-    let allowed = c.enabled
-        || c.recurrent
-        || !creates_cycle(&forward_edges(&genome.connections), c.source, c.target);
-    let connections = genome
-        .connections
-        .into_iter()
-        .enumerate()
-        .map(|(i, c)| {
-            if i == index && allowed {
-                ConnectionGene {
-                    enabled: !c.enabled,
-                    ..c
-                }
-            } else {
-                c
-            }
-        })
-        .collect();
-    Genome {
-        connections,
-        ..genome
-    }
-}
-
-/// Removes one random connection gene. A removal never makes a cycle.
-fn delete_connection(genome: Genome, seed: u64) -> Genome {
-    let index = below(seed, genome.connections.len() as u64) as usize;
+/// The genome with the connection at `index` enabled or disabled.
+fn with_enabled(genome: Genome, index: usize, enabled: bool) -> Genome {
     Genome {
         connections: genome
             .connections
             .into_iter()
             .enumerate()
-            .filter(|&(i, _)| i != index)
-            .map(|(_, c)| c)
+            .map(|(i, c)| {
+                if i == index {
+                    ConnectionGene { enabled, ..c }
+                } else {
+                    c
+                }
+            })
             .collect(),
         ..genome
     }
 }
 
-/// Removes one random hidden node and all its connections. A genome without hidden nodes does not change.
-fn delete_node(genome: Genome, seed: u64) -> Genome {
-    let hidden: Vec<u32> = genome
+/// The index of a random connection with `enabled == want`, or `None` if there is no such connection.
+fn random_connection(genome: &Genome, want: bool, seed: u64) -> Option<usize> {
+    let candidates: Vec<usize> = (0..genome.connections.len())
+        .filter(|&i| genome.connections[i].enabled == want)
+        .collect();
+    candidates
+        .get(below(seed, candidates.len().max(1) as u64) as usize)
+        .copied()
+}
+
+/// Disables one random enabled connection. A disable never makes a cycle.
+fn disable_connection(genome: Genome, seed: u64) -> Genome {
+    match random_connection(&genome, true, seed) {
+        Some(index) => with_enabled(genome, index, false),
+        None => genome,
+    }
+}
+
+/// Enables one random disabled connection. A forward connection stays disabled if it would make a cycle.
+fn enable_connection(genome: Genome, seed: u64) -> Genome {
+    match random_connection(&genome, false, seed) {
+        Some(index) => {
+            let c = genome.connections[index];
+            if c.recurrent
+                || !creates_cycle(&forward_edges(&genome.connections), c.source, c.target)
+            {
+                with_enabled(genome, index, true)
+            } else {
+                genome
+            }
+        }
+        None => genome,
+    }
+}
+
+/// Removes one random disabled connection gene. The network does not change.
+fn prune_connection(genome: Genome, seed: u64) -> Genome {
+    match random_connection(&genome, false, seed) {
+        None => genome,
+        Some(index) => Genome {
+            connections: genome
+                .connections
+                .into_iter()
+                .enumerate()
+                .filter(|&(i, _)| i != index)
+                .map(|(_, c)| c)
+                .collect(),
+            ..genome
+        },
+    }
+}
+
+/// Removes one random hidden node that cannot affect an output, with all its connections.
+/// The network does not change.
+fn prune_node(genome: Genome, seed: u64) -> Genome {
+    let relevant = relevant_nodes(&genome);
+    let dead: Vec<u32> = genome
         .nodes
         .iter()
-        .filter(|n| n.kind == NodeKind::Hidden)
+        .filter(|n| n.kind == NodeKind::Hidden && !relevant.contains(&n.id))
         .map(|n| n.id)
         .collect();
-    match hidden.get(below(seed, hidden.len().max(1) as u64) as usize) {
+    match dead.get(below(seed, dead.len().max(1) as u64) as usize) {
         None => genome,
         Some(&node) => Genome {
             nodes: genome.nodes.into_iter().filter(|n| n.id != node).collect(),
@@ -534,13 +594,13 @@ pub fn mutate(
 ) -> (Genome, Innovations) {
     let decide = |k: u64, p: f64| chance(derive_seed(derive_seed(seed, tag::DECIDE), k), p);
     let genome = mutate_weights(genome, config, derive_seed(seed, tag::WEIGHTS));
-    let genome = if decide(4, config.delete_node_rate) {
-        delete_node(genome, derive_seed(seed, tag::DELETE_NODE))
+    let genome = if decide(4, config.prune_node_rate) {
+        prune_node(genome, derive_seed(seed, tag::PRUNE_NODE))
     } else {
         genome
     };
-    let genome = if decide(5, config.delete_connection_rate) && !genome.connections.is_empty() {
-        delete_connection(genome, derive_seed(seed, tag::DELETE_CONNECTION))
+    let genome = if decide(5, config.prune_connection_rate) {
+        prune_connection(genome, derive_seed(seed, tag::PRUNE_CONNECTION))
     } else {
         genome
     };
@@ -559,8 +619,13 @@ pub fn mutate(
     } else {
         (genome, innovations)
     };
-    let genome = if decide(3, config.toggle_enable_rate) && !genome.connections.is_empty() {
-        toggle_connection(genome, derive_seed(seed, tag::TOGGLE))
+    let genome = if decide(3, config.disable_rate) {
+        disable_connection(genome, derive_seed(seed, tag::TOGGLE))
+    } else {
+        genome
+    };
+    let genome = if decide(6, config.enable_rate) {
+        enable_connection(genome, derive_seed(seed, tag::ENABLE))
     } else {
         genome
     };
@@ -568,8 +633,9 @@ pub fn mutate(
 }
 
 /// The child of two parents. The structure (nodes, connections, and recurrent flags) comes from `fitter`.
-/// For a matching gene, the weight comes from either parent at random. If either parent has the gene
-/// disabled, the gene is disabled with probability `disable_inherited_rate`.
+/// For a matching gene, the weight comes from either parent at random. A gene that is enabled in both
+/// parents is enabled, and a gene that is disabled in both parents is disabled. If only one parent has
+/// the gene disabled, the gene is disabled with probability `disable_inherited_rate`.
 pub fn crossover(fitter: &Genome, other: &Genome, config: &NeatConfig, seed: u64) -> Genome {
     let others: BTreeMap<u32, &ConnectionGene> = other
         .connections
@@ -589,8 +655,11 @@ pub fn crossover(fitter: &Genome, other: &Genome, config: &NeatConfig, seed: u64
                 } else {
                     o.weight
                 };
-                let enabled = (c.enabled && o.enabled)
-                    || !chance(derive_seed(s, 1), config.disable_inherited_rate);
+                let enabled = match (c.enabled, o.enabled) {
+                    (true, true) => true,
+                    (false, false) => false,
+                    _ => !chance(derive_seed(s, 1), config.disable_inherited_rate),
+                };
                 ConnectionGene {
                     weight,
                     enabled,
@@ -872,8 +941,8 @@ mod tests {
     }
 
     #[test]
-    fn delete_node_removes_the_node_and_its_connections() {
-        // 0 -> 1 -> 2 and 0 -> 2. Node 1 is the only hidden node.
+    fn prune_node_removes_only_a_node_that_cannot_affect_an_output() {
+        // 0 -> 1 -> 2 (output), and 0 -> 3 where node 3 has no outgoing connection.
         let g = Genome {
             nodes: vec![
                 NodeGene {
@@ -888,50 +957,102 @@ mod tests {
                     id: 2,
                     kind: NodeKind::Output,
                 },
+                NodeGene {
+                    id: 3,
+                    kind: NodeKind::Hidden,
+                },
             ],
             ..genome(vec![
                 gene(1, 0, 1, 1.0),
                 gene(2, 1, 2, 1.0),
-                gene(3, 0, 2, 1.0),
+                gene(3, 0, 3, 1.0),
             ])
         };
-        let after = delete_node(g, 0);
-        assert!(after.nodes.iter().map(|n| n.id).eq([0, 2]));
-        assert!(after.connections.iter().map(|c| c.innovation).eq([3]));
-        assert_eq!(delete_node(after.clone(), 0), after);
+        let after = prune_node(g, 0);
+        assert!(after.nodes.iter().map(|n| n.id).eq([0, 1, 2]));
+        assert!(after.connections.iter().map(|c| c.innovation).eq([1, 2]));
+        assert_eq!(prune_node(after.clone(), 0), after);
     }
 
     #[test]
-    fn delete_connection_removes_one_gene() {
+    fn prune_connection_removes_only_a_disabled_gene() {
         let g = genome(vec![
             gene(1, 0, 1, 1.0),
-            gene(2, 1, 2, 1.0),
-            gene(3, 0, 2, 1.0),
+            ConnectionGene {
+                enabled: false,
+                ..gene(2, 1, 2, 1.0)
+            },
         ]);
-        let after = delete_connection(g, 5);
-        assert_eq!(after.connections.len(), 2);
-        assert!(
-            after
-                .connections
-                .windows(2)
-                .all(|w| w[0].innovation < w[1].innovation)
-        );
+        let after = prune_connection(g.clone(), 5);
+        assert!(after.connections.iter().map(|c| c.innovation).eq([1]));
+        assert_eq!(prune_connection(after.clone(), 5), after);
     }
 
     #[test]
-    fn weight_mutation_changes_about_the_configured_fraction_of_weights() {
+    fn crossover_keeps_a_gene_disabled_in_both_parents_disabled() {
+        let off = |i, s, t| ConnectionGene {
+            enabled: false,
+            ..gene(i, s, t, 1.0)
+        };
+        let fitter = genome(vec![gene(1, 0, 1, 1.0), off(2, 0, 2)]);
+        let other = genome(vec![gene(1, 0, 1, 2.0), off(2, 0, 2)]);
         let config = NeatConfig {
-            weight_mutation_rate: 0.1,
+            disable_inherited_rate: 0.0,
             ..NeatConfig::default()
         };
-        let g = Genome::initial(100, 10, &config, 0);
-        let changed = mutate_weights(g.clone(), &config, 1)
-            .connections
-            .iter()
-            .zip(&g.connections)
-            .filter(|(a, b)| a.weight != b.weight)
-            .count();
-        // 1010 connections, 10 % expected.
-        assert!((70..135).contains(&changed), "{changed}");
+        assert!((0..32).all(|s| !crossover(&fitter, &other, &config, s).connections[1].enabled));
+    }
+
+    #[test]
+    fn weight_mutation_changes_the_same_number_of_weights_for_any_genome_size() {
+        let config = NeatConfig {
+            weight_mutations: 5.0,
+            ..NeatConfig::default()
+        };
+        let changed = |inputs| {
+            let g = Genome::initial(inputs, 10, &config, 0);
+            (0..200u64)
+                .map(|s| {
+                    mutate_weights(g.clone(), &config, s)
+                        .connections
+                        .iter()
+                        .zip(&g.connections)
+                        .filter(|(a, b)| a.weight != b.weight)
+                        .count()
+                })
+                .sum::<usize>() as f64
+                / 200.0
+        };
+        // 110 and 1010 connections: on average 5 changed weights for both.
+        let (small, large) = (changed(10), changed(100));
+        assert!((4.5..5.5).contains(&small), "{small}");
+        assert!((4.5..5.5).contains(&large), "{large}");
+    }
+
+    #[test]
+    fn disable_and_enable_change_one_connection_of_the_right_state() {
+        let g = genome(vec![
+            gene(1, 0, 1, 1.0),
+            ConnectionGene {
+                enabled: false,
+                ..gene(2, 1, 2, 1.0)
+            },
+        ]);
+        let disabled = disable_connection(g.clone(), 3);
+        assert!(disabled.connections.iter().all(|c| !c.enabled));
+        let enabled = enable_connection(g, 3);
+        assert!(enabled.connections.iter().all(|c| c.enabled));
+    }
+
+    #[test]
+    fn enable_does_not_close_a_forward_cycle() {
+        let g = genome(vec![
+            gene(1, 1, 2, 1.0),
+            ConnectionGene {
+                enabled: false,
+                ..gene(2, 2, 1, 1.0)
+            },
+        ]);
+        assert_eq!(enable_connection(g.clone(), 0), g);
     }
 }

@@ -1,13 +1,13 @@
 //! Competitive coevolution: rewarded fitness from games between evolved players.
 
-use arena::rng::derive_seed;
-use arena::{Game, GameEnd, Player, Record, Side, play_game_with};
+use arena::rng::{below, derive_seed};
+use arena::{Game, GameEnd, Player, Record, Side, play_from, random_opening};
 use itertools::Itertools;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Points for each way a game can end. Points must not be negative.
+/// Points for each way a game can end, and for each legal move. Points must not be negative.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Points {
@@ -16,6 +16,13 @@ pub struct Points {
     pub loss: f64,
     pub win_by_disqualification: f64,
     pub loss_by_disqualification: f64,
+    /// Points for each legal move in a lost game (a loss or a disqualification). A won or drawn game
+    /// always gets the maximum: `legal_move` times the maximum number of moves of one side.
+    /// Thus a longer game never gives more points than a win.
+    pub legal_move: f64,
+    /// Extra points for a win (not a win by disqualification) for each of its own moves fewer than the
+    /// maximum. A faster win gets more points, so a player gets a reward when it takes a win at once.
+    pub win_speed: f64,
 }
 
 impl Default for Points {
@@ -23,22 +30,61 @@ impl Default for Points {
         Self {
             win: 1.0,
             draw: 0.5,
-            loss: 0.1,
+            loss: 0.2,
             win_by_disqualification: 1.0,
             loss_by_disqualification: 0.0,
+            legal_move: 0.03,
+            win_speed: 0.0,
         }
     }
 }
 
 impl Points {
-    /// The points of the player on `side`.
-    pub fn of(&self, end: GameEnd, side: Side) -> f64 {
+    /// The points of the player on `side`, who made `legal_moves` legal moves. `max_moves` is the
+    /// maximum number of moves of one side in one game.
+    pub fn of(&self, end: GameEnd, side: Side, legal_moves: u32, max_moves: u32) -> f64 {
+        let full = self.legal_move * f64::from(max_moves);
+        let partial = self.legal_move * f64::from(legal_moves.min(max_moves));
         match end {
-            GameEnd::Draw => self.draw,
-            GameEnd::Win(winner) if winner == side => self.win,
-            GameEnd::Win(_) => self.loss,
-            GameEnd::Disqualified(loser) if loser == side => self.loss_by_disqualification,
-            GameEnd::Disqualified(_) => self.win_by_disqualification,
+            GameEnd::Draw => self.draw + full,
+            GameEnd::Win(winner) if winner == side => {
+                let saved = f64::from(max_moves - legal_moves.min(max_moves));
+                self.win + full + self.win_speed * saved
+            }
+            GameEnd::Disqualified(loser) if loser != side => self.win_by_disqualification + full,
+            GameEnd::Win(_) => self.loss + partial,
+            GameEnd::Disqualified(_) => self.loss_by_disqualification + partial,
+        }
+    }
+
+    /// Checks that all points are not negative, and that the order win > draw > loss > loss by
+    /// disqualification stays true for all game lengths. A win by disqualification must also be
+    /// worth more than a draw. `win_speed` only adds to a win, so it cannot break the order.
+    pub fn check(&self, max_moves: u32) -> Result<(), String> {
+        let bonus = self.legal_move * f64::from(max_moves);
+        let values = [
+            self.win,
+            self.draw,
+            self.loss,
+            self.win_by_disqualification,
+            self.loss_by_disqualification,
+            self.legal_move,
+            self.win_speed,
+        ];
+        match () {
+            () if values.iter().any(|&v| v < 0.0 || !v.is_finite()) => {
+                Err("points must not be negative".to_string())
+            }
+            () if self.win <= self.draw || self.win_by_disqualification <= self.draw => {
+                Err("win and win_by_disqualification must be more than draw".to_string())
+            }
+            () if self.draw <= self.loss + bonus => Err(format!(
+                "draw must be more than loss + legal_move * {max_moves} (the largest possible legal-move points)"
+            )),
+            () if self.loss <= self.loss_by_disqualification + bonus => Err(format!(
+                "loss must be more than loss_by_disqualification + legal_move * {max_moves}"
+            )),
+            () => Ok(()),
         }
     }
 }
@@ -53,17 +99,41 @@ pub struct CoevoConfig {
     pub hall_of_fame_opponents: usize,
     /// The maximum number of genomes in the hall of fame. The oldest genome leaves first.
     pub hall_of_fame_size: usize,
+    /// The champion goes into the hall of fame after each N generations. A larger value spreads the
+    /// hall of fame over more of the history of the run.
+    pub hall_of_fame_interval: u32,
+    /// The number of uniformly random legal moves at the start of each pairing is uniform in
+    /// `opening_plies_min..=opening_plies_max`. Both games of a pairing start from the same opening, with
+    /// the sides exchanged. The bots stay deterministic, but they meet more positions. The opening moves
+    /// get no legal-move points.
+    pub opening_plies_min: u32,
+    pub opening_plies_max: u32,
     pub points: Points,
 }
 
 impl Default for CoevoConfig {
     fn default() -> Self {
         Self {
-            population_opponents: 10,
+            population_opponents: 30,
             hall_of_fame_opponents: 5,
             hall_of_fame_size: 50,
+            hall_of_fame_interval: 10,
+            opening_plies_min: 5,
+            opening_plies_max: 5,
             points: Points::default(),
         }
+    }
+}
+
+impl CoevoConfig {
+    /// Checks the points (see `Points::check`) and the opening lengths.
+    pub fn check(&self, max_moves: u32) -> Result<(), String> {
+        if self.opening_plies_min > self.opening_plies_max {
+            return Err("opening_plies_min must not be more than opening_plies_max".to_string());
+        }
+        self.points
+            .check(max_moves)
+            .map_err(|e| format!("points: {e}"))
     }
 }
 
@@ -147,13 +217,30 @@ pub fn pairings(
         .collect()
 }
 
+/// The end of one game, and the legal moves of the first and the second side.
+#[derive(Clone, Copy, Debug)]
+pub struct Finished {
+    end: GameEnd,
+    moves: [u32; 2],
+}
+
+impl Finished {
+    const fn moves_of(self, side: Side) -> u32 {
+        match side {
+            Side::First => self.moves[0],
+            Side::Second => self.moves[1],
+        }
+    }
+}
+
 fn play_pairing<G, P>(
     population: &[P],
     hall_of_fame: &[P],
     pairing: Pairing,
+    openings: (u32, u32),
     seed: u64,
     states: (P::State, P::State),
-) -> ((GameEnd, GameEnd), (P::State, P::State))
+) -> ((Finished, Finished), (P::State, P::State))
 where
     G: Game,
     P: Player<G>,
@@ -164,11 +251,36 @@ where
         Opponent::HallOfFame(h) => &hall_of_fame[h],
     };
     let (mine, theirs) = states;
-    let (_, first, mine, theirs) =
-        play_game_with::<G, _, _>(player, opponent, derive_seed(seed, 0), mine, theirs);
-    let (_, second, theirs, mine) =
-        play_game_with::<G, _, _>(opponent, player, derive_seed(seed, 1), theirs, mine);
-    ((first, second), (mine, theirs))
+    let (min, max) = openings;
+    let plies = min + below(derive_seed(seed, 3), u64::from(max - min) + 1) as u32;
+    let start = random_opening::<G>(plies, derive_seed(seed, 2));
+    let first = play_from::<G, _, _>(player, opponent, start, derive_seed(seed, 0), mine, theirs);
+    let first_game = Finished {
+        end: first.end,
+        moves: [
+            first.legal_moves(Side::First),
+            first.legal_moves(Side::Second),
+        ],
+    };
+    let second = play_from::<G, _, _>(
+        opponent,
+        player,
+        start,
+        derive_seed(seed, 1),
+        first.second_state,
+        first.first_state,
+    );
+    let second_game = Finished {
+        end: second.end,
+        moves: [
+            second.legal_moves(Side::First),
+            second.legal_moves(Side::Second),
+        ],
+    };
+    (
+        (first_game, second_game),
+        (second.second_state, second.first_state),
+    )
 }
 
 /// The scores of all genomes, in one pass over the pairings. A genome gets points from its own pairings,
@@ -176,10 +288,11 @@ where
 fn scores(
     population: usize,
     pairings: &[Pairing],
-    ends: &[(GameEnd, GameEnd)],
+    ends: &[(Finished, Finished)],
     points: &Points,
+    max_moves: u32,
 ) -> Vec<Score> {
-    let results: HashMap<usize, Vec<(GameEnd, Side)>> = pairings
+    let results: HashMap<usize, Vec<(Finished, Side)>> = pairings
         .iter()
         .zip(ends)
         .flat_map(|(pairing, &(first, second))| {
@@ -199,8 +312,9 @@ fn scores(
     (0..population)
         .map(|g| {
             results.get(&g).map_or(Score::default(), |games| {
-                games.iter().fold(Score::default(), |score, &(end, side)| {
-                    score.with(points.of(end, side), end, side)
+                games.iter().fold(Score::default(), |score, &(game, side)| {
+                    let earned = points.of(game.end, side, game.moves_of(side), max_moves);
+                    score.with(earned, game.end, side)
                 })
             })
         })
@@ -227,7 +341,7 @@ where
         derive_seed(seed, 0),
     );
     let game_seed = derive_seed(seed, 1);
-    let ends: Vec<(GameEnd, GameEnd)> = pairings
+    let ends: Vec<(Finished, Finished)> = pairings
         .par_iter()
         .enumerate()
         .map_init(
@@ -238,6 +352,7 @@ where
                     population,
                     hall_of_fame,
                     pairing,
+                    (config.opening_plies_min, config.opening_plies_max),
                     derive_seed(game_seed, k as u64),
                     std::mem::take(states),
                 );
@@ -246,7 +361,13 @@ where
             },
         )
         .collect();
-    scores(population.len(), &pairings, &ends, &config.points)
+    scores(
+        population.len(),
+        &pairings,
+        &ends,
+        &config.points,
+        G::MAX_SIDE_MOVES,
+    )
 }
 
 #[cfg(test)]
@@ -286,18 +407,68 @@ mod tests {
     }
 
     #[test]
-    fn points_follow_the_end_and_the_side() {
+    fn points_follow_the_end_the_side_and_the_legal_moves() {
+        let p = Points {
+            legal_move: 0.01,
+            win_speed: 0.0,
+            ..Points::default()
+        };
+        let full = 0.05;
+        assert_eq!(
+            p.of(GameEnd::Win(Side::First), Side::First, 3, 5),
+            p.win + full
+        );
+        assert_eq!(
+            p.of(GameEnd::Win(Side::First), Side::Second, 2, 5),
+            p.loss + 0.02
+        );
+        assert_eq!(
+            p.of(GameEnd::Disqualified(Side::First), Side::First, 1, 5),
+            p.loss_by_disqualification + 0.01
+        );
+        assert_eq!(
+            p.of(GameEnd::Disqualified(Side::First), Side::Second, 0, 5),
+            p.win_by_disqualification + full
+        );
+        assert_eq!(p.of(GameEnd::Draw, Side::Second, 4, 5), p.draw + full);
+    }
+
+    #[test]
+    fn a_faster_win_gets_more_points() {
         let p = Points::default();
-        assert_eq!(p.of(GameEnd::Win(Side::First), Side::First), p.win);
-        assert_eq!(p.of(GameEnd::Win(Side::First), Side::Second), p.loss);
+        let fast = p.of(GameEnd::Win(Side::First), Side::First, 3, 5);
+        let slow = p.of(GameEnd::Win(Side::First), Side::First, 5, 5);
+        assert!((fast - slow - 2.0 * p.win_speed).abs() < 1e-12);
+        let by_disqualification = p.of(GameEnd::Disqualified(Side::Second), Side::First, 3, 5);
         assert_eq!(
-            p.of(GameEnd::Disqualified(Side::First), Side::First),
-            p.loss_by_disqualification
+            by_disqualification,
+            p.win_by_disqualification + p.legal_move * 5.0
         );
-        assert_eq!(
-            p.of(GameEnd::Disqualified(Side::First), Side::Second),
-            p.win_by_disqualification
-        );
-        assert_eq!(p.of(GameEnd::Draw, Side::Second), p.draw);
+    }
+
+    #[test]
+    fn a_win_is_worth_more_than_any_other_game_of_any_length() {
+        let p = Points::default();
+        assert_eq!(p.check(5), Ok(()));
+        let shortest_win = p.of(GameEnd::Win(Side::First), Side::First, 0, 5);
+        let best_draw = p.of(GameEnd::Draw, Side::First, 5, 5);
+        let longest_loss = p.of(GameEnd::Win(Side::Second), Side::First, 5, 5);
+        let longest_dq = p.of(GameEnd::Disqualified(Side::First), Side::First, 5, 5);
+        let shortest_loss = p.of(GameEnd::Win(Side::Second), Side::First, 0, 5);
+        assert!(shortest_win > best_draw && best_draw > longest_loss && shortest_loss > longest_dq);
+    }
+
+    #[test]
+    fn check_rejects_points_that_break_the_order() {
+        let too_large = Points {
+            legal_move: 0.1,
+            ..Points::default()
+        };
+        assert!(too_large.check(5).is_err());
+        let negative = Points {
+            loss: -1.0,
+            ..Points::default()
+        };
+        assert!(negative.check(5).is_err());
     }
 }

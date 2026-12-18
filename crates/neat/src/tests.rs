@@ -18,10 +18,11 @@ fn config(allow_recurrent: bool) -> NeatConfig {
         allow_recurrent,
         add_connection_rate: 0.6,
         add_node_rate: 0.3,
-        toggle_enable_rate: 0.3,
-        delete_connection_rate: 0.2,
-        delete_node_rate: 0.1,
-        weight_mutation_rate: 0.5,
+        disable_rate: 0.3,
+        enable_rate: 0.3,
+        prune_connection_rate: 0.2,
+        prune_node_rate: 0.2,
+        weight_mutations: 20.0,
         disable_inherited_rate: 0.5,
         ..NeatConfig::default()
     }
@@ -275,8 +276,11 @@ fn generations_to_solve_xor(
 /// A sanity check of the NEAT core: it must solve XOR, which needs a hidden node.
 #[test]
 fn neat_solves_xor() {
+    // XOR genomes have only a few connections, so a child gets fewer changed weights than with the
+    // tic-tac-toe default.
     let config = NeatConfig {
         population_size: 150,
+        weight_mutations: 0.5,
         ..NeatConfig::default()
     };
     let solved: Vec<Option<u32>> = (0..10)

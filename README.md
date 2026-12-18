@@ -26,7 +26,10 @@ The binary is `target/release/arena`. The examples below use `cargo run --releas
 cargo run --release -- train                                   # all defaults
 cargo run --release -- train --config configs/tic_tac_toe.toml # a configuration file
 cargo run --release -- train --resume runs/tic_tac_toe/checkpoint.json --max-generations 1000
+cargo run --release -- train --resume runs/tic_tac_toe/checkpoint.json --config configs/other.toml
 ```
+
+With `--config`, a resumed run continues from the checkpoint with a new configuration, in the run directory of that configuration (a branch). The original run directory does not change.
 
 [configs/tic_tac_toe.toml](configs/tic_tac_toe.toml) shows all parameters with their defaults and a description. Copy it and change it for a new run. Each run needs its own `run.name`.
 
@@ -61,14 +64,23 @@ cargo run --release -- play --opponent random --seed 7
 
 Enter a move with one key. The keys match the board: `q w e` / `a s d` / `z x c`. A move to an occupied cell disqualifies the player who makes it, human or bot.
 
+## Diagnostic runs
+
+```sh
+cargo run --release -- train --config configs/diagnostic_tactics.toml
+cargo run --release -- train --config configs/diagnostic_oracle.toml
+```
+
+These runs replace coevolution with a supervised fitness (`run.fitness`): the fraction of correct moves on the immediate wins and blocks (`tactics`), or of perfect moves on all positions (`oracle`). They show what NEAT can learn with direct supervision. The metrics have a `fitness_source` column.
+
 ## Explore settings
 
 ```sh
 scripts/sweep.sh
-OUT=runs/sweep2 SECONDS_PER_RUN=900 PARALLEL=4 THREADS=4 SEEDS="1 2 3" scripts/sweep.sh
+SECONDS_PER_RUN=900 PARALLEL=4 THREADS=4 SEEDS="1 2 3 4" scripts/sweep.sh
 ```
 
-The script runs each variant in `scripts/sweep.sh` with each seed, a few runs at the same time. Each run has its own directory with `metrics.csv`. `<OUT>/runs.csv` lists the runs, their variants, and the changed settings.
+`SET=scripts/variants/diagnostic.sh scripts/sweep.sh` runs the diagnostic variant set (oracle fitness). The script runs each variant of the variant set file (default `scripts/variants/coevolution.sh`) with each seed, a few runs at the same time. The default output directory is `runs/sweep_<date>_<time>`. Each run has its own directory with `metrics.csv`. `<OUT>/runs.csv` lists the runs, their variants, and the changed settings.
 
 ## Test
 

@@ -11,6 +11,10 @@
 - Declare each function before its first use in the file, as in F#. This applies to free functions, to methods in an `impl` block, and to test helpers. Put a public entry point after the functions that it calls.
   - Mutual recursion makes this order impossible. Prefer to remove the mutual recursion. If this is not possible, put the functions next to each other.
 
+### Compatibility
+
+Backward compatibility is not a goal. Configuration files, checkpoints, and saved genomes from earlier versions do not need to load. Make a required change directly. Do not add migration code, compatibility defaults, or old field names.
+
 ### Performance exception
 
 Imperative or mutable code is permitted only when a benchmark or profile shows that it is necessary. Keep it local, give the caller a pure interface, and write a comment that tells why.

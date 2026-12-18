@@ -63,35 +63,51 @@ The cycle check runs in both modes. Only step 5 is different. The networks have 
 
 The operator selects an enabled connection A→B at random. It disables it and adds a node C, a forward connection A→C with weight 1, and a connection C→B with the old weight and the old recurrent flag. C has no other forward connections, so the change keeps the invariant of section 1.2. A recurrent A→B stays a delay of one step.
 
-### 3.3 Enable or disable a connection
+### 3.3 Disable and enable
 
-The operator selects one connection at random. An enabled connection becomes disabled. A disabled forward connection becomes enabled only if this does not make a cycle (the cycle check of section 3.1). Otherwise the operator does nothing.
+- Disable (`disable_rate`, default 0): one random enabled connection becomes disabled. A disable never makes a cycle.
+- Enable (`enable_rate`, default 0.01): one random disabled connection becomes enabled. A disabled forward connection stays disabled if it would make a cycle (the cycle check of section 3.1).
+
+The default disable rate is 0, as in standard NEAT. Then a connection is disabled only when add node splits it and replaces it with two new connections, so a genome cannot lose connections through mutation. Reason: on a fitness plateau, small inherited advantages of smaller genomes (for example, crossover changes more weights in a larger genome) add up over many generations. With a disable rate of 0.01, a run with population 500 and size-independent weight mutation still shrank from about 190 to 89 enabled connections between generations 30,000 and 39,000, and the quality went down.
+
+The two operators have separate rates, so that the balance between them is a setting. An earlier single operator selected any connection and changed its state. In a genome with many disabled genes, it then enabled connections more often than it disabled them.
 
 ### 3.4 Weights
 
-Each weight of a child changes with probability `weight_mutation_rate` (default 0.05). A changed weight gets a new random value with probability `weight_replace_rate`, or else a small change from a normal distribution with standard deviation `weight_perturb_std` (default 0.2). Weights stay in `[-weight_limit, weight_limit]`.
+Each enabled weight of a child changes with probability `weight_mutations / enabled connections`. Thus a child gets on average `weight_mutations` changed weights (default 5), independent of the genome size. A changed weight gets a new random value with probability `weight_replace_rate`, or else a small change from a normal distribution with standard deviation `weight_perturb_std` (default 0.5). Weights stay in `[-weight_limit, weight_limit]`.
 
-Reason: an earlier version changed all weights of 80 % of children, with standard deviation 0.5. In a population with about 2,000 connections for each genome, a child then kept only 44 % of the moves of its parent (on all 4,520 positions), so selection could not keep improvements. With the current defaults, a child of the same parent keeps 79 % of its moves. The change is also smaller for smaller genomes, because the number of changed weights is proportional to the genome size.
+Reasons:
 
-### 3.5 Deletion
+- A first version changed all weights of 80 % of children, with standard deviation 0.5. In a population with about 2,000 connections for each genome, a child then kept only 44 % of the moves of its parent (on all 4,520 positions), so selection could not keep improvements.
+- A second version changed each weight with a fixed probability (0.05). Then a larger genome got more changed weights, and its children were more often damaged. When the fitness stopped rising, this made selection prefer smaller genomes, without a size penalty and without a better game result. In a run with population 500, the networks shrank from about 200 to 36 enabled connections between generations 18,000 and 37,000, while the mean fitness stayed the same, and then the quality went down. The genetic operators alone, without selection, made the networks grow slightly (measured on the same population), so the cause was selection.
 
-- Delete connection (`delete_connection_rate`): removes one random connection gene.
-- Delete node (`delete_node_rate`): removes one random hidden node and all its connections. Input, bias, and output nodes are never removed.
+### 3.5 Pruning
 
-A removal never makes a cycle, so both operators keep the invariant of section 1.2. Without deletion, a genome can only grow, and selection cannot make the population smaller (FR-N17).
+- Prune connection (`prune_connection_rate`, default 0.05): removes one random disabled connection gene.
+- Prune node (`prune_node_rate`, default 0.05): removes one random hidden node that cannot affect an output, with all its connections. A node can affect an output if a path of enabled connections (forward or recurrent) goes from it to an output.
+
+Both operators remove only dead structure, so the network and its moves do not change. They keep the genomes small, so that crossover and the compatibility distance stay fast, and disabled genes do not make related genomes look different.
+
+An earlier version had deletion of any connection or hidden node. In a settings exploration (delete connection 0.04, delete node 0.02), the genomes shrank in all variants, also without a size penalty, from 171 to about 20 enabled connections. That is too few to learn the rules of tic-tac-toe, because each output needs a connection from both inputs of its cell. Pruning cannot shrink the network, so this cannot occur.
 
 ### 3.6 Order
 
-Each child gets the mutation operators in this order, each with its own probability: weights, delete node, delete connection, add node, add connection, enable or disable.
+Each child gets the mutation operators in this order, each with its own probability: weights, prune node, prune connection, add node, add connection, disable, enable.
 
-The default rates are low ("modest, slow mutation"): add connection 0.05, add node 0.02, delete connection 0.04, delete node 0.01, enable or disable 0.01.
+The default rates: add connection 0.03, add node 0.02, disable 0, enable 0.01, prune connection 0.05, prune node 0.05. A settings exploration with add connection 0.05 and add node 0.02 showed steady growth to about 1,000 enabled connections in 10 minutes in all variants, and the generations became about 20 times slower. A size penalty relative to the population mean cannot stop growth that all genomes share. With random openings, add connection 0.01 gave the same population oracle score as 0.03 (0.57 for both), with about half the connections (241 against 464) and about 30 % faster generations.
+
+The default `weight_perturb_std` is 0.5. In a settings exploration (8 variants, 2 seeds, 10 minutes each), 0.5 gave the best champion oracle score; 0.05 and 0.2 gave worse scores.
 
 ## 4. Crossover
 
 Satisfies: FR-N4, FR-N10.
 
 1. The structure of the child comes from the fitter parent: its nodes, its connections, and their recurrent flags. If both parents have equal fitness, the parent with the lower population index is the fitter parent.
-2. For a matching gene, the weight comes from either parent at random. If either parent has the gene disabled, the gene is disabled with probability `disable_inherited_rate`. Otherwise it is enabled.
+2. For a matching gene, the weight comes from either parent at random. A gene that is enabled in both parents is enabled. A gene that is disabled in both parents is disabled. If only one parent has the gene disabled, the gene is disabled with probability `disable_inherited_rate`.
+
+   The original NEAT rule also enables a gene that is disabled in both parents, with probability 1 − `disable_inherited_rate`. A settings exploration showed that this enables many genes in each crossover, because add node disables a gene each time. Then `disable_rate` had almost no effect on the network size.
+
+   The default `disable_inherited_rate` is 0.5, not 0.75 as in the original paper. Reason: if a fraction f of the genomes has a gene disabled, a child of two random parents has it disabled with probability f² + 2f(1 − f) × rate. With 0.5, this is f, so crossover is neutral. With 0.75, it is f(1.5 − 0.5f), which is more than f, so a disabled gene spreads through the population without selection. Together with the rule that a gene disabled in both parents stays disabled, this made the networks shrink in a settings exploration: from 171 to about 35 enabled connections in 10 minutes, and to 17 with a population of 1,000.
 3. Disjoint and excess genes come from the fitter parent without change.
 
 Step 2 can enable a forward connection that is disabled in the fitter parent, so a cycle is possible. The other enabled forward connections of the child are also enabled in the fitter parent, so they are acyclic. To keep the invariant, the system starts from them and examines only the newly enabled forward connections, in innovation-number order. It disables each one that closes a cycle, and adds the others to the graph. It does this in both modes. With large genomes (131 nodes, 529 connections), a crossover takes about 30 µs. The earlier version, which examined all connections, took about 476 µs with genomes of similar size (122 nodes, 448 connections).
@@ -104,13 +120,14 @@ Satisfies: FR-N5 to FR-N9.
 
 - Compatibility distance: δ = c1·E/N + c2·D/N + c3·W̄, as in the original paper. N is the size of the larger genome, or 1 if both genomes have fewer than `small_genome_size` connection genes. One merge pass over the two sorted connection lists finds E, D, and W̄.
 - Each species has a representative: a random member of the last generation. The system examines the genomes in population index order and puts each genome in the first species within the threshold. A genome with no such species starts a new species.
-- After each generation, the threshold changes by a configurable step towards the target number of species.
+- After each generation, the threshold is multiplied by `threshold_factor` (default 1.1) if there are more species than `target_species`, or divided by it if there are fewer. It cannot go below `threshold_min` (default 0.01). A relative change works at every scale. An earlier fixed step of 0.1 could not settle below 0.1: with a minimum of 0.01, the threshold jumped between 0.01 and 0.11, and a diagnostic run had about 160 species against a target of 10. With a minimum of 0.1, a 2.5-hour diagnostic run had only 1 or 2 species for most of the run, and 61 different structures in 500 genomes: the population converged, and progress stopped after generation 22,000.
 - Adjusted fitness is the rewarded fitness divided by the species size.
 - Each species gets offspring in proportion to its total adjusted fitness. The largest remainder method rounds the numbers, so that the total population size stays constant.
 - The best genome of each species with at least `elitism_min_species_size` members goes to the next generation without changes (elitism).
 - Parents come from the best `survival_fraction` of each species. A child comes from crossover of two random parents with probability `crossover_rate`, or else is a copy of one random parent. Then it gets mutations.
 - A species whose best fitness does not exceed its earlier best for `stagnation_limit` generations gets no offspring. The species with the best genome is never removed.
-- Size penalty (FR-N17): `Population::next` takes the rewarded fitness and calculates the selection fitness: rewarded fitness × max(0, 1 − `size_penalty` × enabled connections). All selection steps (species statistics, stagnation, offspring allocation, parents, elitism) use the selection fitness. The default `size_penalty` is 0.0001: a genome with 171 enabled connections (the initial tic-tac-toe genome) keeps 98.3 % of its fitness, and a genome with 500 keeps 95 %.
+- Size penalty (FR-N17): `Population::next` takes the rewarded fitness and calculates the selection fitness: rewarded fitness × max(0, 1 − `size_penalty` × excess). The size of a genome is the number of hidden nodes and enabled connections in its compiled network, so only the structure that can affect an output (section 6.1). The excess is the size above `size_penalty_threshold` (default 500), or 0. All selection steps (species statistics, stagnation, offspring allocation, parents, elitism) use the selection fitness. The default `size_penalty` is 0.001: a genome 50 above the threshold keeps 95 % of its fitness.
+- Reason for a fixed threshold: an earlier penalty on the absolute size changed all fitness values by about the same factor, so it had no effect on selection. A later penalty on the size above the population mean always penalised the larger half of the population, so the mean size went down without end. In a 15-minute run (population 500), the networks shrank from 190 to 44 enabled connections; only 5 of the 171 initial connections stayed enabled, and the disqualification rate went up from 4 % to 23 %. Two 12-minute runs that were the same except for the penalty confirmed the cause: without the penalty the networks grew to 367 connections, with it they shrank to 62. With a fixed threshold, size has no effect on selection below the threshold, so the penalty only stops growth above it.
 
 ## 6. Phenotype
 
@@ -120,6 +137,7 @@ Satisfies: NFR-P2, NFR-N1, FR-N14.
 
 The system compiles each genome to a phenotype one time for each generation, not one time for each game. The phenotype contains only enabled connections. Its layout:
 
+- Only nodes that can affect an output are compiled (see section 3.5), with their enabled incoming connections. Other nodes have no effect on the outputs, so the outputs do not change. The property test against the reference evaluator confirms this.
 - The nodes are in the topological order of the forward connections. Inputs and the bias come first.
 - For each node, its incoming connections are in one contiguous slice of a connection array.
 - The connection arrays are a structure of arrays: source indices, weights, and a recurrent flag.
@@ -181,7 +199,7 @@ The genome and the phenotype are immutable. Only the activation buffers change. 
 
 Satisfies: FR-N11.
 
-- `neat.activation` is the activation function of all hidden nodes. The default is the steepened sigmoid of the original paper, `1 / (1 + exp(-4.9 x))`.
+- `neat.activation` is the activation function of all hidden nodes. The default is `relu`. With non-negative inputs, as in tic-tac-toe, a node that add node makes passes its input through unchanged (relu(1 · x) = x), so the split does not change the network. In a diagnostic sweep (oracle fitness, 10 minutes, 3 seeds), relu gave 0.788 against 0.778 for the steepened sigmoid of the original paper. In a 2.5-hour diagnostic run, relu with add connection 0.03 and add node 0.02 reached 0.870; a network without hidden nodes reaches about 0.79, so the networks found useful non-linear structure.
 - `neat.output_activation` is the activation function of all output nodes. The default is `identity`: the bot compares the weighted sums of the output nodes.
 - Input and bias nodes have no activation function.
 - The activation functions are not subject to evolution. All genomes of a run have the same functions.

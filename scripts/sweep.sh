@@ -3,31 +3,28 @@
 #
 # Each run gets its own directory <OUT>/<variant>_seed<seed>/ with metrics.csv.
 # <OUT>/runs.csv lists all runs: run name, variant, seed, and the changed settings.
-# A variant changes only the settings in its entry below. All other settings have their defaults.
+# The variants come from a variant set file (SET). The file defines VARIANTS, an associative array from
+# variant name to TOML settings, and optionally RUN_SETTINGS, extra lines for the [run] section of all runs.
+# A variant changes only the settings in its entry. All other settings have their defaults.
 #
 # Environment variables (defaults in brackets):
-#   OUT [runs/sweep]  SECONDS_PER_RUN [600]  PARALLEL [4]  THREADS [4]  SEEDS ["1 2"]
+#   SET [scripts/variants/coevolution.sh]  OUT [runs/sweep_<date>_<time>]  SECONDS_PER_RUN [600]
+#   PARALLEL [4]  THREADS [4]  SEEDS ["1 2 3"]
 #
 # Ctrl+C stops all running runs. Each one writes a checkpoint. Runs that did not start are skipped.
 
 set -euo pipefail
 
-OUT=${OUT:-runs/sweep}
+OUT=${OUT:-runs/sweep_$(date +%Y%m%d_%H%M)}
 SECONDS_PER_RUN=${SECONDS_PER_RUN:-600}
 PARALLEL=${PARALLEL:-4}
 THREADS=${THREADS:-4}
-SEEDS=${SEEDS:-"1 2"}
+SEEDS=${SEEDS:-"1 2 3"}
+SET=${SET:-scripts/variants/coevolution.sh}
+RUN_SETTINGS=""
 
-declare -A VARIANTS=(
-    [baseline]=""
-    [perturb_std_0.05]=$'[neat]\nweight_perturb_std = 0.05'
-    [perturb_std_0.5]=$'[neat]\nweight_perturb_std = 0.5'
-    [weight_rate_0.02]=$'[neat]\nweight_mutation_rate = 0.02'
-    [weight_rate_0.2]=$'[neat]\nweight_mutation_rate = 0.2'
-    [opponents_30]=$'[coevolution]\npopulation_opponents = 30'
-    [no_size_penalty]=$'[neat]\nsize_penalty = 0.0'
-    [loss_points_0.3]=$'[coevolution.points]\nloss = 0.3'
-)
+# shellcheck source=/dev/null
+source "$SET"
 
 if [[ -e "$OUT/runs.csv" ]]; then
     echo "error: $OUT/runs.csv exists. Use another OUT directory." >&2
@@ -53,6 +50,7 @@ start_run() {
         echo "max_seconds = $SECONDS_PER_RUN"
         echo "checkpoint_interval = 1000"
         echo "progress_interval_seconds = 60"
+        echo "$RUN_SETTINGS"
         echo
         echo "${VARIANTS[$variant]}"
     } > "$config"

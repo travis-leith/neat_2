@@ -44,10 +44,11 @@ impl<G: Game, O: Oracle<G>> Player<G> for PerfectPlayer<'_, O> {
     }
 }
 
-/// The number of perfect moves in a set of scored moves.
+/// The number of perfect moves and of legal moves in a set of scored moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Score {
     pub perfect: u32,
+    pub legal: u32,
     pub total: u32,
 }
 
@@ -60,9 +61,19 @@ impl Score {
         }
     }
 
-    const fn with(self, perfect: bool) -> Self {
+    /// The fraction of legal moves. Legality comes from the rules of the game, not from the oracle.
+    pub fn legal_fraction(self) -> f64 {
+        if self.total == 0 {
+            0.0
+        } else {
+            f64::from(self.legal) / f64::from(self.total)
+        }
+    }
+
+    const fn with(self, perfect: bool, legal: bool) -> Self {
         Self {
             perfect: self.perfect + perfect as u32,
+            legal: self.legal + legal as u32,
             total: self.total + 1,
         }
     }
@@ -70,6 +81,7 @@ impl Score {
     const fn plus(self, other: Self) -> Self {
         Self {
             perfect: self.perfect + other.perfect,
+            legal: self.legal + other.legal,
             total: self.total + other.total,
         }
     }
@@ -95,7 +107,7 @@ impl<G: Game, P: Player<G>, O: Oracle<G>> Player<G> for Scored<'_, P, O> {
     ) -> (G::Move, Self::State) {
         let (mv, state) = self.player.select_move(position, state);
         let perfect = self.oracle.perfect_moves(position).any(|m| m == mv);
-        (mv, (state, score.with(perfect)))
+        (mv, (state, score.with(perfect, G::is_legal(position, mv))))
     }
 
     fn is_stateful(&self) -> bool {
@@ -115,10 +127,8 @@ where
         (Score::default(), P::State::default()),
         |(score, state), position| {
             let (mv, state) = player.select_move(position, player.reset(state, 0));
-            (
-                score.with(oracle.perfect_moves(position).any(|m| m == mv)),
-                state,
-            )
+            let perfect = oracle.perfect_moves(position).any(|m| m == mv);
+            (score.with(perfect, G::is_legal(position, mv)), state)
         },
     );
     score
@@ -155,13 +165,21 @@ where
     let (result, _, _) = (0..games).fold(start, |(result, mine, theirs), game| {
         let game_seed = derive_seed(seed, u64::from(game));
         let (end, side, mine, theirs) = if game % 2 == 0 {
-            let (_, end, mine, theirs) =
-                play_game_with::<G, _, _>(&scored, opponent, game_seed, mine, theirs);
-            (end, Side::First, mine, theirs)
+            let played = play_game_with::<G, _, _>(&scored, opponent, game_seed, mine, theirs);
+            (
+                played.end,
+                Side::First,
+                played.first_state,
+                played.second_state,
+            )
         } else {
-            let (_, end, theirs, mine) =
-                play_game_with::<G, _, _>(opponent, &scored, game_seed, theirs, mine);
-            (end, Side::Second, mine, theirs)
+            let played = play_game_with::<G, _, _>(opponent, &scored, game_seed, theirs, mine);
+            (
+                played.end,
+                Side::Second,
+                played.second_state,
+                played.first_state,
+            )
         };
         let (_, game_score): &(P::State, Score) = &mine;
         let result = GamesResult {
