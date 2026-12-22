@@ -17,21 +17,21 @@ fn value(
     if let Some(&v) = memo.get(&node) {
         return (v, memo);
     }
-    let kind = genome
+    let gene = genome
         .nodes
         .iter()
         .find(|n| n.id == node)
-        .expect("connections refer to existing nodes")
-        .kind;
+        .expect("connections refer to existing nodes");
+    let kind = gene.kind;
     let (v, memo) = match kind {
         NodeKind::Input => (inputs[node as usize], memo),
         NodeKind::Bias => (1.0, memo),
         NodeKind::Hidden | NodeKind::Output => {
-            let activation = if kind == NodeKind::Output {
+            let activation = gene.activation.unwrap_or(if kind == NodeKind::Output {
                 genome.output_activation
             } else {
                 genome.activation
-            };
+            });
             let (sum, memo) = genome
                 .connections
                 .iter()

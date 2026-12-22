@@ -8,6 +8,7 @@ This document gives the project-level requirements. It tells **what** the system
 | --- | --- | --- |
 | Project | [requirements.md](requirements.md) | [design.md](design.md) |
 | Algorithm: NEAT | [algorithms/neat/requirements.md](algorithms/neat/requirements.md) | [algorithms/neat/design.md](algorithms/neat/design.md) |
+| Algorithm: HyperNEAT | [algorithms/hyperneat/requirements.md](algorithms/hyperneat/requirements.md) | [algorithms/hyperneat/design.md](algorithms/hyperneat/design.md) |
 | Game: tic-tac-toe | [games/tic_tac_toe/requirements.md](games/tic_tac_toe/requirements.md) | [games/tic_tac_toe/design.md](games/tic_tac_toe/design.md) |
 
 Rules for the documents:
@@ -53,6 +54,7 @@ The project has these goals:
 
 - A framework for algorithms, games, evaluation, metrics, persistence, and play.
 - NEAT (see [algorithms/neat/requirements.md](algorithms/neat/requirements.md)).
+- HyperNEAT (see [algorithms/hyperneat/requirements.md](algorithms/hyperneat/requirements.md)).
 - Tic-tac-toe (see [games/tic_tac_toe/requirements.md](games/tic_tac_toe/requirements.md)).
 - Competitive coevolution for rewarded fitness.
 - Oracle score.
@@ -70,7 +72,7 @@ The project has these goals:
 
 ### 3.3 Possible later work
 
-- Other algorithms, for example HyperNEAT, CMA-ES, MAP-Elites, or other neuroevolution methods.
+- Other algorithms, for example CMA-ES, MAP-Elites, or other neuroevolution methods.
 - More games, for example Connect Four, Othello, or Nim.
 
 ## 4. Functional requirements
@@ -127,7 +129,7 @@ The project has these goals:
 
 - **FR-R1** A run must use one master seed. All random numbers must come from this seed, so that a run is reproducible.
 - **FR-R2** A run must stop on a configurable condition: maximum number of generations, maximum wall-clock time, or a target oracle score.
-- **FR-R3** The system must save checkpoints at a configurable interval. A run must be able to continue from a checkpoint. A run must also be able to continue from a checkpoint with a different configuration, in a new run directory (a branch), so that settings can be changed during a run.
+- **FR-R3** The system must save checkpoints at a configurable interval. A run must be able to continue from a checkpoint. A run must also be able to continue from a checkpoint with a different configuration, so that settings can be changed during a run. The run continues in the same run directory or, as a branch, in a new run directory.
 - **FR-R4** The user must be able to stop a run safely with Ctrl+C. The system must then write a final checkpoint.
 - **FR-R5** All run parameters must come from one configuration file. Each parameter must have a documented default.
 - **FR-R6** For diagnosis, a run can use a supervised fitness instead of coevolution: the fraction of correct moves on a task of the game (for example, the perfect moves of the oracle). The run must use the same training loop, metrics, and files as a coevolution run, so that the results are comparable. The configuration and each metrics record must state the fitness source, so that a diagnostic run cannot be mistaken for a coevolution run.

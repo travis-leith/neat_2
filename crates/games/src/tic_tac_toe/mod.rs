@@ -8,7 +8,7 @@ mod tactics;
 pub use oracle::{Entry, Oracle, Value};
 pub use tactics::tactics_task;
 
-use arena::{Game, Outcome, Side};
+use arena::{Game, Geometry, Outcome, Side};
 
 pub const FULL: u16 = 0x1FF;
 
@@ -181,6 +181,25 @@ impl Game for TicTacToe {
 
     fn move_from_index(index: usize) -> u8 {
         index as u8
+    }
+}
+
+/// The board coordinates of cell `cell`: x from left (-1) to right (1), y from bottom (-1) to top (1).
+fn cell_coordinates(cell: usize) -> (f64, f64) {
+    ((cell % 3) as f64 - 1.0, 1.0 - (cell / 3) as f64)
+}
+
+/// Plane 0 holds the marks of the side to move, plane 1 the marks of the other side (see `encode`).
+impl Geometry for TicTacToe {
+    const PLANES: usize = 2;
+
+    fn input_coordinates(index: usize) -> (f64, f64, usize) {
+        let (x, y) = cell_coordinates(index % 9);
+        (x, y, index / 9)
+    }
+
+    fn move_coordinates(index: usize) -> (f64, f64) {
+        cell_coordinates(index)
     }
 }
 

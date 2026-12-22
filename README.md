@@ -29,7 +29,7 @@ cargo run --release -- train --resume runs/tic_tac_toe/checkpoint.json --max-gen
 cargo run --release -- train --resume runs/tic_tac_toe/checkpoint.json --config configs/other.toml
 ```
 
-With `--config`, a resumed run continues from the checkpoint with a new configuration, in the run directory of that configuration (a branch). The original run directory does not change.
+With `--config`, a resumed run continues from the checkpoint with a new configuration. If `run.name` and `run.output_dir` of the configuration give the directory of the checkpoint, the run continues in that directory: the metrics files continue, and `config.toml` gets the new settings. Thus you can stop a run, edit its configuration, and continue it, as many times as necessary. If the configuration gives a different directory, the run continues there as a branch, and the original run directory does not change.
 
 [configs/tic_tac_toe.toml](configs/tic_tac_toe.toml) shows all parameters with their defaults and a description. Copy it and change it for a new run. Each run needs its own `run.name`.
 
@@ -63,6 +63,15 @@ cargo run --release -- play --opponent random --seed 7
 ```
 
 Enter a move with one key. The keys match the board: `q w e` / `a s d` / `z x c`. A move to an occupied cell disqualifies the player who makes it, human or bot.
+
+## HyperNEAT
+
+```sh
+cargo run --release -- train --config configs/hyperneat_coevolution.toml
+cargo run --release -- train --config configs/hyperneat_oracle.toml
+```
+
+With `run.algorithm = "hyperneat"`, NEAT evolves a CPPN that computes the weights of the bot's network from the board coordinates (see [docs/algorithms/hyperneat/design.md](docs/algorithms/hyperneat/design.md)). `eval`, `play`, and `inspect` work with the champion files of both algorithms.
 
 ## Diagnostic runs
 

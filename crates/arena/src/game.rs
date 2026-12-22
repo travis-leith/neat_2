@@ -73,3 +73,16 @@ pub trait Game {
     /// The move for an index in `0..MOVE_COUNT`.
     fn move_from_index(index: usize) -> Self::Move;
 }
+
+/// The board layout of a game, for algorithms that use geometry (for example HyperNEAT).
+/// Coordinates are in `[-1, 1]`.
+pub trait Geometry: Game {
+    /// The number of input planes of the position encoding (for example own marks and opponent marks).
+    const PLANES: usize;
+
+    /// The board coordinates `(x, y)` and the plane of encoding input `index`.
+    fn input_coordinates(index: usize) -> (f64, f64, usize);
+
+    /// The board coordinates `(x, y)` of move index `index`.
+    fn move_coordinates(index: usize) -> (f64, f64);
+}

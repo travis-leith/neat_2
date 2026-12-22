@@ -126,10 +126,15 @@ impl Phenotype {
             activation: order[fixed.len()..]
                 .iter()
                 .map(|id| {
-                    if outputs.contains(id) {
-                        genome.output_activation
-                    } else {
-                        genome.activation
+                    let own = genome
+                        .nodes
+                        .iter()
+                        .find(|n| n.id == *id)
+                        .and_then(|n| n.activation);
+                    match (own, outputs.contains(id)) {
+                        (Some(a), _) => a,
+                        (None, true) => genome.output_activation,
+                        (None, false) => genome.activation,
                     }
                 })
                 .collect(),

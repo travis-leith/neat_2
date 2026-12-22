@@ -18,6 +18,7 @@ A Cargo workspace with these crates:
 | `arena` | Game, player, and oracle traits. Match runner. Reference players. Oracle score (methods A and B). Counter-based random numbers. | none |
 | `games` | Tic-tac-toe and its oracle. Later games go here. | `arena` |
 | `neat` | NEAT genome, operators, speciation, reproduction, phenotype compiler, evaluator, reference evaluator. | `arena` |
+| `hyperneat` | HyperNEAT substrate, its development from a CPPN, and its move selection. | `arena`, `neat` |
 | `coevo` | Opponent selection, points, parallel tournament evaluation. It works with any `Player`, not only NEAT bots. | `arena` |
 | `cli` | The `arena` binary: `train`, `eval`, `play`, `inspect`. The training loop, configuration, files, metrics, and the TUI. | all |
 
@@ -67,7 +68,7 @@ The first version has no generic network bot in `arena`. The NEAT phenotype impl
 
 ### 2.5 Algorithm
 
-The first version has no `Algorithm` trait. The games, the coevolution, and the oracle score work with any `Player`, so a new algorithm can use them without change. The training loop, the files, and the metrics in `cli` are specific to NEAT. A second algorithm needs an `Algorithm` trait there (NFR-E1).
+There is no `Algorithm` trait. The games, the coevolution, and the oracle score work with any `Player`. NEAT and HyperNEAT both evolve NEAT genomes and differ only in how a genome becomes a bot, so `cli` selects this with `run.algorithm` and `cli::bot::Development` (see [algorithms/hyperneat/design.md](algorithms/hyperneat/design.md)). An algorithm that does not evolve NEAT genomes needs an `Algorithm` trait in `cli` (NFR-E1).
 
 ## 3. Match runner
 
@@ -162,7 +163,7 @@ Satisfies: FR-R2 to FR-R5.
 - The configuration file is TOML, with the sections `run`, `coevolution`, `oracle`, and `neat`. A missing parameter gets its default. An unknown parameter is an error. [configs/tic_tac_toe.toml](../configs/tic_tac_toe.toml) shows all defaults with a description of each parameter. A test confirms that the file and the defaults in the code agree (NFR-Doc3).
 - `step` does one generation. It is a pure function of the run state.
 - The training loop is a tail-recursive function over generations. It adds the side effects: files and terminal output.
-- `train --resume <checkpoint> --config <file>` makes a branch: the population and hall of fame come from the checkpoint, and the configuration, seed, and run directory come from the file. The run directory must be new.
+- `train --resume <checkpoint> --config <file>` continues with a new configuration: the population and hall of fame come from the checkpoint, and the configuration, seed, and run directory come from the file. If the run directory of the file is the directory of the checkpoint, the run continues there, the metrics files continue, and `config.toml` is replaced. Otherwise the run directory must be new (a branch).
 - A Ctrl+C handler sets an atomic flag. The training loop reads the flag between generations. If the flag is set, the loop stops and writes a checkpoint.
 
 ## 10. Persistence

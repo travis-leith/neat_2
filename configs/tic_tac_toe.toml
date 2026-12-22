@@ -2,6 +2,9 @@
 # A missing parameter gets its default value. An unknown parameter is an error.
 
 [run]
+# The algorithm: neat (the genome is the network of the bot) or hyperneat (the genome is a CPPN that computes
+# the weights of a substrate network from the board coordinates; see [hyperneat]).
+algorithm = "neat"
 # The source of the selection fitness:
 #   coevolution - games between evolved players (the purpose of the project). The oracle has no effect on selection.
 #   tactics     - diagnostic only: the fraction of correct moves on the positions with an immediate win or a single
@@ -85,6 +88,11 @@ activation = "relu"
 # The activation function of output nodes (the same options). With identity, the bot compares the
 # weighted sums of the output nodes, so that a saturated output function cannot make equal outputs.
 output_activation = "identity"
+# The activation functions for new hidden nodes. Empty: all hidden nodes use `activation`. Otherwise each new
+# hidden node gets a random entry (the options above, and gaussian, sine, abs). HyperNEAT CPPNs need this.
+node_activations = []
+# The probability that one random hidden node gets a new function from node_activations.
+activation_mutation_rate = 0.0
 # If true, a new connection that makes a cycle becomes a recurrent connection. If false, it is rejected.
 allow_recurrent = false
 # For recurrent networks: per_game sets the node values to 0 at the start of each game,
@@ -144,9 +152,30 @@ stagnation_limit = 20
 elitism_min_species_size = 5
 # The fraction of each species, from the best genome down, that can be a parent.
 survival_fraction = 0.2
+# The leader of each species (its elite) and of the population (its species is protected from stagnation) is the
+# best genome. If the best genome is at least champion_min_age generations old, the leader is the youngest genome
+# with a fitness of at least the best fitness minus champion_tolerance. With both 0, a younger genome with equal
+# fitness replaces an old one, so the lineage can drift through networks with equal fitness. A tolerance above 0
+# lets a slightly worse genome lead, so the best genome can be lost.
+champion_tolerance = 0.0
+champion_min_age = 0
 # Selection uses the rewarded fitness times (1 - size_penalty * excess). The size of a genome is the number of
 # hidden nodes and enabled connections that can affect an output. The excess is the size above
 # size_penalty_threshold, or 0. Below the threshold, size has no effect on selection. 0 means no penalty.
 # The metrics show the rewarded fitness without the penalty. The initial tic-tac-toe genome has size 171.
 size_penalty = 0.001
 size_penalty_threshold = 500.0
+
+[hyperneat]
+# Used only with run.algorithm = "hyperneat". The CPPN gets the coordinates (x1, y1, x2, y2) of a source node and
+# a target node, and gives one output for each connection group (each input plane to each hidden plane, each input
+# plane to the outputs, each hidden plane to the outputs, the biases of each hidden plane, the output biases).
+# A CPPN output with an absolute value below weight_threshold gives no connection.
+weight_threshold = 0.2
+# The largest absolute substrate weight.
+weight_scale = 3.0
+# The number of hidden planes in the one hidden layer. Each plane has one node at each board cell, like a channel
+# of a convolution layer. 0 means no hidden layer.
+hidden_planes = 1
+# The activation function of the hidden substrate nodes. The outputs have none.
+hidden_activation = "relu"

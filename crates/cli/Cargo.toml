@@ -19,3 +19,4 @@ toml = "1.2.3"
 rayon = "1.12.0"
 ctrlc = "3.5.4"
 itertools = "0.16.0"
+hyperneat = { version = "0.1.0", path = "../hyperneat" }

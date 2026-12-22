@@ -2,9 +2,21 @@
 # Parameters that are not here have their defaults (see tic_tac_toe.toml).
 
 [run]
-name = "long_no_disable"
-max_generations = 100000000
-max_seconds = 7200
+name = "long_neat_oracle"
+max_generations = 1000000000
+max_seconds = 720000
 target_oracle_score = 1.0
 checkpoint_interval = 500
 progress_interval_seconds = 10
+fitness = "oracle"
+
+
+[neat]
+population_size = 500
+target_species = 10
+size_penalty_threshold = 3000.0
+size_penalty = 0.0
+stagnation_limit = 300
+
+# add_connection_rate = 0.06
+# add_node_rate = 0.05

@@ -10,6 +10,12 @@ pub enum Activation {
     Tanh,
     Relu,
     Identity,
+    /// `exp(-x²)`: a symmetric bump. Common in CPPNs (HyperNEAT).
+    Gaussian,
+    /// `sin(x)`: a repeating pattern. Common in CPPNs.
+    Sine,
+    /// `|x|`: a symmetric response.
+    Abs,
 }
 
 impl Activation {
@@ -20,6 +26,9 @@ impl Activation {
             Activation::Tanh => x.tanh(),
             Activation::Relu => x.max(0.0),
             Activation::Identity => x,
+            Activation::Gaussian => (-x * x).exp(),
+            Activation::Sine => x.sin(),
+            Activation::Abs => x.abs(),
         }
     }
 }
@@ -41,6 +50,8 @@ pub struct NeatConfig {
     pub population_size: usize,
     pub activation: Activation,
     pub output_activation: Activation,
+    pub node_activations: Vec<Activation>,
+    pub activation_mutation_rate: f64,
     pub allow_recurrent: bool,
     pub state_reset: StateReset,
     pub weight_init_std: f64,
@@ -68,6 +79,12 @@ pub struct NeatConfig {
     pub stagnation_limit: u32,
     pub elitism_min_species_size: usize,
     pub survival_fraction: f64,
+    /// The leader of a species (its elite) and of the population (protected from stagnation) is the
+    /// best genome. If the best genome is at least `champion_min_age` generations old, the leader is
+    /// the youngest genome with a fitness of at least the best fitness minus `champion_tolerance`.
+    /// With both 0, a younger genome with equal fitness replaces an old one (neutral drift).
+    pub champion_tolerance: f64,
+    pub champion_min_age: u32,
     pub size_penalty: f64,
     pub size_penalty_threshold: f64,
 }
@@ -78,6 +95,8 @@ impl Default for NeatConfig {
             population_size: 500,
             activation: Activation::Relu,
             output_activation: Activation::Identity,
+            node_activations: Vec::new(),
+            activation_mutation_rate: 0.0,
             allow_recurrent: false,
             state_reset: StateReset::PerGame,
             weight_init_std: 1.0,
@@ -105,6 +124,8 @@ impl Default for NeatConfig {
             stagnation_limit: 20,
             elitism_min_species_size: 5,
             survival_fraction: 0.2,
+            champion_tolerance: 0.0,
+            champion_min_age: 0,
             size_penalty: 0.001,
             size_penalty_threshold: 500.0,
         }

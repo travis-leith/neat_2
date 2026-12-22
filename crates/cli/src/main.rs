@@ -1,6 +1,7 @@
 #![feature(explicit_tail_calls)]
 #![expect(incomplete_features)]
 
+mod bot;
 mod config;
 mod files;
 mod report;
@@ -8,10 +9,10 @@ mod train;
 mod tui;
 
 use arena::{Game, RandomPlayer};
+use bot::Bot;
 use clap::{Parser, Subcommand, ValueEnum};
 use config::{Config, FitnessSource};
 use games::tic_tac_toe::{Oracle, TicTacToe, tactics_task};
-use neat::Phenotype;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tui::First;
@@ -28,7 +29,8 @@ enum Command {
     /// Evolve tic-tac-toe players with NEAT and competitive coevolution.
     Train {
         /// A TOML configuration file. Missing parameters get their default values. With --resume, the run
-        /// continues from the checkpoint with this configuration, in the run directory of this configuration.
+        /// continues from the checkpoint with this configuration. If run.name and run.output_dir give the
+        /// directory of the checkpoint, the run continues in that directory. Otherwise it is a new branch.
         #[arg(long)]
         config: Option<PathBuf>,
         /// Continue a run from its checkpoint file.
@@ -103,25 +105,50 @@ fn start_run(config: Option<&Path>) -> Result<(Config, train::RunState, PathBuf)
     Ok((config, state, dir))
 }
 
-/// Continues from a checkpoint with a new configuration, in the run directory of that configuration.
+fn checkpoint_dir(path: &Path) -> PathBuf {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Continues from a checkpoint with a new configuration. If the configuration names the run directory of
+/// the checkpoint, the run continues in that directory with the new settings. Otherwise the run continues
+/// as a branch in the run directory of the configuration.
 /// The random numbers come from the new seed and the generation number.
 fn branch_run(path: &Path, config: &Path) -> Result<(Config, train::RunState, PathBuf), String> {
     let checkpoint = files::load_checkpoint(path, TicTacToe::NAME)?;
     let config = read_config(Some(config))?;
-    let dir = new_run_dir(&config)?;
+    let old_dir = checkpoint_dir(path);
+    let in_place = same_dir(&config.run.output_dir.join(&config.run.name), &old_dir);
+    let dir = if in_place {
+        let text = toml::to_string(&config)
+            .map_err(|e| format!("cannot encode the configuration: {e}"))?;
+        std::fs::write(old_dir.join("config.toml"), text)
+            .map_err(|e| format!("cannot write the configuration: {e}"))?;
+        old_dir
+    } else {
+        new_run_dir(&config)?
+    };
     println!(
-        "Continuing from generation {} of {} with a new configuration.",
+        "Continuing from generation {} of {} with a new configuration{}.",
         checkpoint.state.population.generation,
-        path.display()
+        path.display(),
+        if in_place {
+            ", in the same run directory"
+        } else {
+            ", as a branch"
+        }
     );
     Ok((config, checkpoint.state, dir))
 }
 
 fn resume_run(path: &Path) -> Result<(Config, train::RunState, PathBuf), String> {
     let checkpoint = files::load_checkpoint(path, TicTacToe::NAME)?;
-    let dir = path
-        .parent()
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let dir = checkpoint_dir(path);
     println!(
         "Continuing from generation {}.",
         checkpoint.state.population.generation
@@ -146,6 +173,11 @@ fn run_train(
         },
         ..config
     };
+    if config.run.algorithm == config::Algorithm::Hyperneat && config.neat.allow_recurrent {
+        return Err(
+            "HyperNEAT needs a feed-forward CPPN: set neat.allow_recurrent = false".to_string(),
+        );
+    }
     config
         .coevolution
         .check(TicTacToe::MAX_SIDE_MOVES)
@@ -197,7 +229,7 @@ fn run_train(
 
 fn run_eval(path: &Path, games: u32, seed: u64) -> Result<(), String> {
     let file = files::load_genome(path, TicTacToe::NAME)?;
-    let bot = Phenotype::compile(&file.genome, file.state_reset);
+    let bot = Bot::develop::<TicTacToe>(&file.genome, &file.development);
     let oracle = Oracle::new();
     let config = config::OracleConfig {
         games,
@@ -226,13 +258,14 @@ fn run_inspect(path: &Path) -> Result<(), String> {
     let file = files::load_genome(path, TicTacToe::NAME)?;
     let g = &file.genome;
     println!(
-        "hidden activation: {:?}. output activation: {:?}. state reset: {:?}.",
-        g.activation, g.output_activation, file.state_reset
+        "hidden activation: {:?}. output activation: {:?}. development: {:?}.",
+        g.activation, g.output_activation, file.development
     );
     println!("nodes ({}):", g.nodes.len());
-    g.nodes
-        .iter()
-        .for_each(|n| println!("  {:4} {:?}", n.id, n.kind));
+    g.nodes.iter().for_each(|n| match n.activation {
+        Some(a) => println!("  {:4} {:?} ({a:?})", n.id, n.kind),
+        None => println!("  {:4} {:?}", n.id, n.kind),
+    });
     println!(
         "connections ({} enabled of {}):",
         g.enabled_connections(),
@@ -258,7 +291,7 @@ fn run_play(
         (Some(path), _) => {
             let file = files::load_genome(&path, TicTacToe::NAME)?;
             tui::run::<TicTacToe, _>(
-                &Phenotype::compile(&file.genome, file.state_reset),
+                &Bot::develop::<TicTacToe>(&file.genome, &file.development),
                 first,
                 seed,
             );

@@ -10,7 +10,7 @@ pub mod player;
 pub mod rng;
 pub mod task;
 
-pub use game::{Game, Outcome, Side};
+pub use game::{Game, Geometry, Outcome, Side};
 pub use matches::{GameEnd, Played, Record, play_from, play_game, play_game_with, random_opening};
 pub use oracle::{Oracle, PerfectPlayer};
 pub use player::{Player, RandomPlayer};

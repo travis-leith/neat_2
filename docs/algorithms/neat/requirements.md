@@ -45,7 +45,8 @@ Reference: K. O. Stanley and R. Miikkulainen, "Evolving Neural Networks through 
 - **FR-N7** The system must use explicit fitness sharing within species.
 - **FR-N8** The system must remove species that do not improve for a configurable number of generations (stagnation). It must keep at least the best species.
 - **FR-N9** The system must support elitism for each species.
-- **FR-N11** Activation functions must be configurable, separately for hidden nodes and for output nodes. The steepened sigmoid of the original paper must be available.
+- **FR-N9a** The elite of a species and the protected best genome must be able to change to a younger genome with equal fitness, or with a fitness within a configurable tolerance after a configurable minimum age (neutral drift).
+- **FR-N11** Activation functions must be configurable, separately for hidden nodes and for output nodes. Optionally, each new hidden node gets a random function from a configurable list, and a mutation can change it (needed for HyperNEAT CPPNs). The steepened sigmoid of the original paper must be available.
 - **FR-N12** All NEAT parameters must come from the run configuration file (FR-R5).
 - **FR-N17** Selection must use the rewarded fitness with a mild, configurable genome-size penalty. The genome size must count only the hidden nodes and enabled connections that can affect an output. The penalty must apply only to the size above a configurable threshold, so that it cannot push the networks below that size. The penalty must change the fitness only between coevolution and selection, without changes to games or to coevolution. The metrics must show the rewarded fitness without the penalty. A penalty of 0 must give selection on the rewarded fitness alone.
 

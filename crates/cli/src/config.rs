@@ -1,9 +1,21 @@
 //! The run configuration. `configs/tic_tac_toe.toml` describes each parameter.
 
+use crate::bot::Development;
 use coevo::CoevoConfig;
+use hyperneat::HyperNeatConfig;
 use neat::NeatConfig;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// The algorithm that evolves the bots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Algorithm {
+    /// NEAT: the genome is the network of the bot.
+    Neat,
+    /// HyperNEAT: NEAT evolves a CPPN that computes the weights of a substrate (see `[hyperneat]`).
+    Hyperneat,
+}
 
 /// Where the selection fitness comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +32,7 @@ pub enum FitnessSource {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunConfig {
+    pub algorithm: Algorithm,
     pub fitness: FitnessSource,
     pub name: String,
     pub seed: u64,
@@ -35,6 +48,7 @@ pub struct RunConfig {
 impl Default for RunConfig {
     fn default() -> Self {
         Self {
+            algorithm: Algorithm::Neat,
             fitness: FitnessSource::Coevolution,
             name: "tic_tac_toe".to_string(),
             seed: 0,
@@ -89,4 +103,17 @@ pub struct Config {
     pub coevolution: CoevoConfig,
     pub oracle: OracleConfig,
     pub neat: NeatConfig,
+    pub hyperneat: HyperNeatConfig,
+}
+
+impl Config {
+    /// How the genomes of this run become bots.
+    pub fn development(&self) -> Development {
+        match self.run.algorithm {
+            Algorithm::Neat => Development::Direct {
+                state_reset: self.neat.state_reset,
+            },
+            Algorithm::Hyperneat => Development::HyperNeat(self.hyperneat.clone()),
+        }
+    }
 }

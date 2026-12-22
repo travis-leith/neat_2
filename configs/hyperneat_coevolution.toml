@@ -1,0 +1,16 @@
+# HyperNEAT on tic-tac-toe, with coevolution. All threads, 2 hours.
+# The CPPN uses several activation functions, as is usual for HyperNEAT. Other parameters have their defaults.
+
+[run]
+algorithm = "hyperneat"
+name = "hyperneat_coevolution"
+max_generations = 100000000
+max_seconds = 7200
+target_oracle_score = 1.0
+checkpoint_interval = 500
+progress_interval_seconds = 60
+
+[neat]
+node_activations = ["gaussian", "sine", "tanh", "abs", "identity", "relu"]
+activation_mutation_rate = 0.1
+output_activation = "tanh"

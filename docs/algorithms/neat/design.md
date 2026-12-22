@@ -124,6 +124,7 @@ Satisfies: FR-N5 to FR-N9.
 - Adjusted fitness is the rewarded fitness divided by the species size.
 - Each species gets offspring in proportion to its total adjusted fitness. The largest remainder method rounds the numbers, so that the total population size stays constant.
 - The best genome of each species with at least `elitism_min_species_size` members goes to the next generation without changes (elitism).
+- Leader (FR-N9a): `Population::born` holds the generation in which each genome was made; an elite keeps its value. The elite of a species, and the genome whose species is protected from stagnation, is the leader of its group. The leader is the best genome, but if the best genome is at least `champion_min_age` generations old, it is the youngest genome with a fitness of at least the best fitness minus `champion_tolerance`. Both default to 0: a younger genome with equal fitness then replaces the old one. Without this rule, ties went to the lower index, which is always the old elite, so the lineage could not drift through networks with equal fitness. The reported champion is the genome with the highest fitness; equal fitness: the youngest.
 - Parents come from the best `survival_fraction` of each species. A child comes from crossover of two random parents with probability `crossover_rate`, or else is a copy of one random parent. Then it gets mutations.
 - A species whose best fitness does not exceed its earlier best for `stagnation_limit` generations gets no offspring. The species with the best genome is never removed.
 - Size penalty (FR-N17): `Population::next` takes the rewarded fitness and calculates the selection fitness: rewarded fitness × max(0, 1 − `size_penalty` × excess). The size of a genome is the number of hidden nodes and enabled connections in its compiled network, so only the structure that can affect an output (section 6.1). The excess is the size above `size_penalty_threshold` (default 500), or 0. All selection steps (species statistics, stagnation, offspring allocation, parents, elitism) use the selection fitness. The default `size_penalty` is 0.001: a genome 50 above the threshold keeps 95 % of its fitness.
@@ -208,7 +209,7 @@ Reason for `identity` on the outputs: the bot selects the output with the highes
 
 Softmax is not used. It does not change which output is highest, so it does not change a deterministic bot. It would matter only for a bot that selects moves at random with the softmax probabilities. That would break FR-PL2.
 
-Possible later work: an activation function for each node, with a mutation that changes it.
+- Per-node functions: a node gene has an optional activation function. `None` means the default of the genome. If `node_activations` is not empty, add node gives the new hidden node a random function from it, and the activation mutation (`activation_mutation_rate`) gives a random hidden node a new function from it. The available functions also include gaussian, sine, and abs. Crossover takes the nodes from the fitter parent, with their functions. Standard NEAT runs use an empty list.
 
 ## 7. Tests
 

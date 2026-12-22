@@ -21,6 +21,8 @@ pub struct Species {
 pub struct Population {
     pub generation: u32,
     pub genomes: Vec<Genome>,
+    /// The generation in which each genome was made. An elite keeps its value.
+    pub born: Vec<u32>,
     pub species: Vec<Species>,
     pub innovations: Innovations,
     pub threshold: f64,
@@ -130,6 +132,47 @@ fn ranked(members: &[usize], fitness: &[f64]) -> Vec<usize> {
         .iter()
         .copied()
         .sorted_by(|&a, &b| fitness[b].total_cmp(&fitness[a]).then(a.cmp(&b)))
+        .collect()
+}
+
+/// The leader of `members` (see `NeatConfig::champion_tolerance`). Among genomes of the same age:
+/// higher fitness first, then lower index.
+fn leader(
+    members: &[usize],
+    fitness: &[f64],
+    born: &[u32],
+    generation: u32,
+    config: &NeatConfig,
+) -> usize {
+    let best = ranked(members, fitness)[0];
+    if generation.saturating_sub(born[best]) >= config.champion_min_age {
+        members
+            .iter()
+            .copied()
+            .filter(|&i| fitness[i] >= fitness[best] - config.champion_tolerance)
+            .min_by(|&a, &b| {
+                born[b]
+                    .cmp(&born[a])
+                    .then(fitness[b].total_cmp(&fitness[a]))
+                    .then(a.cmp(&b))
+            })
+            .unwrap_or(best)
+    } else {
+        best
+    }
+}
+
+/// The members with the leader first, then the others from best to worst fitness.
+fn led(
+    members: &[usize],
+    fitness: &[f64],
+    born: &[u32],
+    generation: u32,
+    config: &NeatConfig,
+) -> Vec<usize> {
+    let lead = leader(members, fitness, born, generation, config);
+    once(lead)
+        .chain(ranked(members, fitness).into_iter().filter(|&i| i != lead))
         .collect()
 }
 
@@ -267,6 +310,17 @@ fn report(genomes: &[Genome], sizes: Vec<usize>, threshold: f64) -> GenerationRe
 }
 
 impl Population {
+    /// The genome with the highest `fitness`. Equal fitness: the youngest, then the lowest index.
+    pub fn champion(&self, fitness: &[f64]) -> usize {
+        (0..fitness.len())
+            .min_by(|&a, &b| {
+                fitness[b]
+                    .total_cmp(&fitness[a])
+                    .then(self.born[b].cmp(&self.born[a]))
+                    .then(a.cmp(&b))
+            })
+            .unwrap_or(0)
+    }
     pub fn new(inputs: u32, outputs: u32, config: &NeatConfig, seed: u64) -> Self {
         let (next_node, next_innovation) = Genome::initial_counters(inputs, outputs);
         Self {
@@ -274,6 +328,7 @@ impl Population {
             genomes: (0..config.population_size)
                 .map(|i| Genome::initial(inputs, outputs, config, derive_seed(seed, i as u64)))
                 .collect(),
+            born: vec![0; config.population_size],
             species: Vec::new(),
             innovations: Innovations::new(next_node, next_innovation),
             threshold: config.compatibility_threshold,
@@ -292,6 +347,7 @@ impl Population {
         let Population {
             generation,
             genomes,
+            born,
             species,
             innovations,
             threshold,
@@ -306,12 +362,22 @@ impl Population {
             groups.iter().map(|g| g.members.len()).collect(),
             threshold,
         );
-        let best = ranked(&(0..genomes.len()).collect::<Vec<_>>(), fitness)[0];
+        let best = leader(
+            &(0..genomes.len()).collect::<Vec<_>>(),
+            fitness,
+            &born,
+            generation,
+            config,
+        );
         let stats: Vec<(&Group, Vec<usize>, f64, u32)> = groups
             .iter()
             .map(|g| {
-                let order = ranked(&g.members, fitness);
-                let top = fitness[order[0]];
+                let order = led(&g.members, fitness, &born, generation, config);
+                let top = g
+                    .members
+                    .iter()
+                    .map(|&i| fitness[i])
+                    .fold(f64::MIN, f64::max);
                 let stagnant = match g.previous {
                     Some(p) if top <= p.best_fitness => p.stagnant + 1,
                     _ => 0,
@@ -337,6 +403,13 @@ impl Population {
             .iter()
             .zip(&shares)
             .flat_map(|((_, order, _, _), &count)| children(order, count, config))
+            .collect();
+        let next_born = plan
+            .iter()
+            .map(|child| match child {
+                Child::Elite(i) => born[*i],
+                Child::Offspring(_) => generation + 1,
+            })
             .collect();
         let (next_genomes, innovations) = plan.iter().enumerate().fold(
             (Vec::new(), innovations),
@@ -380,6 +453,7 @@ impl Population {
             Population {
                 generation: generation + 1,
                 genomes: next_genomes,
+                born: next_born,
                 species: next_species,
                 innovations: innovations.new_generation(),
                 threshold: next_threshold,
@@ -433,7 +507,8 @@ mod tests {
     fn size_counts_only_structure_that_can_affect_an_output() {
         let g = Genome::initial(1, 1, &NeatConfig::default(), 0);
         // Split 0 -> 2 with node 3, then add node 4 with only an incoming connection from the input.
-        let (split, _) = crate::genome::add_node(g, Innovations::new(3, 2), 0);
+        let (split, _) =
+            crate::genome::add_node(g, Innovations::new(3, 2), &NeatConfig::default(), 0);
         let dangling = Genome {
             nodes: split
                 .nodes
@@ -442,6 +517,7 @@ mod tests {
                 .chain(once(crate::genome::NodeGene {
                     id: 4,
                     kind: NodeKind::Hidden,
+                    activation: None,
                 }))
                 .collect(),
             connections: split
@@ -465,6 +541,29 @@ mod tests {
     }
 
     #[test]
+    fn leader_prefers_a_younger_genome_only_within_the_tolerance_and_after_the_minimum_age() {
+        let members = [0, 1, 2];
+        let fitness = [0.9, 0.9, 0.85];
+        let born = [10, 40, 50];
+        let with = |champion_tolerance, champion_min_age| NeatConfig {
+            champion_tolerance,
+            champion_min_age,
+            ..NeatConfig::default()
+        };
+        // Equal fitness: the younger genome 1 leads.
+        assert_eq!(leader(&members, &fitness, &born, 60, &with(0.0, 0)), 1);
+        // Tolerance 0.1: the youngest genome 2 leads, although its fitness is lower.
+        assert_eq!(leader(&members, &fitness, &born, 60, &with(0.1, 0)), 2);
+        // The best genome (0, age 50) is younger than the minimum age: it stays the leader.
+        assert_eq!(leader(&members, &fitness, &born, 60, &with(0.1, 51)), 0);
+        // The leader comes first; the others follow by fitness.
+        assert_eq!(
+            led(&members, &fitness, &born, 60, &with(0.0, 0)),
+            vec![1, 0, 2]
+        );
+    }
+
+    #[test]
     fn next_generation_keeps_the_population_size() {
         let config = NeatConfig {
             population_size: 50,
@@ -475,6 +574,9 @@ mod tests {
         let (next, report) = population.next(&fitness, &config, 2);
         assert_eq!(next.genomes.len(), 50);
         assert_eq!(next.generation, 1);
+        // Elites keep generation 0; offspring are born in generation 1.
+        assert_eq!(next.born.len(), 50);
+        assert!(next.born.contains(&0) && next.born.contains(&1));
         assert_eq!(report.species_sizes.iter().sum::<usize>(), 50);
         let (after, _) = next.next(&fitness, &config, 3);
         assert_eq!(after.genomes.len(), 50);

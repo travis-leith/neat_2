@@ -1,13 +1,14 @@
 //! The training loop. `step` is a pure function of the run state. `train` adds the side effects:
 //! files, terminal output, and the stop signal.
 
+use crate::bot::{Bot, Development, genome_shape};
 use crate::config::{Config, FitnessSource};
 use crate::files::{Checkpoint, GenomeFile, save};
 use crate::report::{OracleReport, oracle_report, oracle_score};
 use arena::oracle::Score;
 use arena::rng::derive_seed;
-use arena::{Game, Oracle, Task};
-use neat::{GenerationReport, Genome, Phenotype, Population, StateReset};
+use arena::{Game, Geometry, Oracle, Task};
+use neat::{GenerationReport, Genome, Population};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
@@ -70,11 +71,12 @@ pub struct GenerationResult {
     pub neat: GenerationReport,
 }
 
-pub fn initial_state<G: Game>(config: &Config) -> RunState {
+pub fn initial_state<G: Geometry>(config: &Config) -> RunState {
+    let (inputs, outputs) = genome_shape::<G>(&config.development());
     RunState {
         population: Population::new(
-            G::INPUT_LEN as u32,
-            G::MOVE_COUNT as u32,
+            inputs,
+            outputs,
             &config.neat,
             derive_seed(config.run.seed, tag::INITIAL),
         ),
@@ -82,10 +84,10 @@ pub fn initial_state<G: Game>(config: &Config) -> RunState {
     }
 }
 
-fn compile_all(genomes: &[Genome], state_reset: StateReset) -> Vec<Phenotype> {
+fn compile_all<G: Geometry>(genomes: &[Genome], development: &Development) -> Vec<Bot> {
     genomes
         .par_iter()
-        .map(|g| Phenotype::compile(g, state_reset))
+        .map(|g| Bot::develop::<G>(g, development))
         .collect()
 }
 
@@ -104,8 +106,8 @@ fn fitness_stats(fitness: &[f64]) -> FitnessStats {
 /// The selection fitness of each bot, and the coevolution scores (empty for a supervised task).
 /// `task` is `Some` only for a diagnostic run.
 fn fitness_of<G: Game>(
-    bots: &[Phenotype],
-    hall: &[Phenotype],
+    bots: &[Bot],
+    hall: &[Bot],
     config: &Config,
     task: Option<&Task<G>>,
     seed: u64,
@@ -126,7 +128,7 @@ pub fn step<G, O>(
     task: Option<&Task<G>>,
 ) -> (RunState, GenerationResult, Genome)
 where
-    G: Game,
+    G: Geometry,
     O: Oracle<G> + Sync,
 {
     let RunState {
@@ -134,8 +136,9 @@ where
         hall_of_fame,
     } = state;
     let seed = derive_seed(config.run.seed, u64::from(population.generation));
-    let bots = compile_all(&population.genomes, config.neat.state_reset);
-    let hall = compile_all(&hall_of_fame, config.neat.state_reset);
+    let development = config.development();
+    let bots = compile_all::<G>(&population.genomes, &development);
+    let hall = compile_all::<G>(&hall_of_fame, &development);
     let (fitness, scores) = fitness_of::<G>(
         &bots,
         &hall,
@@ -143,10 +146,7 @@ where
         task,
         derive_seed(seed, tag::COEVOLUTION),
     );
-    let champion = (0..fitness.len()).fold(
-        0,
-        |best, i| if fitness[i] > fitness[best] { i } else { best },
-    );
+    let champion = population.champion(&fitness);
     let oracle_seed = derive_seed(seed, tag::ORACLE);
     let champion_oracle =
         oracle_report::<G, _, _>(&bots[champion], oracle, &config.oracle, oracle_seed);
@@ -368,7 +368,7 @@ fn record<G: Game>(
     )?;
     save(
         &ctx.dir.join("champion.json"),
-        &GenomeFile::new(G::NAME, ctx.config.neat.state_reset, champion),
+        &GenomeFile::new(G::NAME, ctx.config.development(), champion),
     )
 }
 
@@ -400,7 +400,7 @@ fn train_loop<G, O>(
     last_progress: Option<Instant>,
 ) -> Result<RunState, String>
 where
-    G: Game,
+    G: Geometry,
     O: Oracle<G> + Sync,
 {
     if STOP.load(Ordering::Relaxed)
@@ -440,7 +440,7 @@ where
 /// a checkpoint at the configured interval, and at most one progress line in each progress interval.
 pub fn train<G, O>(state: RunState, ctx: &Context<'_, G, O>) -> Result<RunState, String>
 where
-    G: Game,
+    G: Geometry,
     O: Oracle<G> + Sync,
 {
     train_loop::<G, O>(state, ctx, None)
@@ -498,15 +498,36 @@ mod tests {
         })
     }
 
+    fn hyperneat_config() -> Config {
+        let base = small_config(false);
+        Config {
+            run: crate::config::RunConfig {
+                algorithm: crate::config::Algorithm::Hyperneat,
+                ..base.run
+            },
+            neat: neat::NeatConfig {
+                node_activations: vec![
+                    neat::Activation::Gaussian,
+                    neat::Activation::Sine,
+                    neat::Activation::Tanh,
+                ],
+                activation_mutation_rate: 0.2,
+                ..base.neat
+            },
+            ..base
+        }
+    }
+
     #[test]
     fn results_do_not_depend_on_the_thread_count() {
-        [false, true].iter().for_each(|&allow_recurrent| {
-            let config = small_config(allow_recurrent);
-            let start = initial_state::<TicTacToe>(&config);
-            let one = run(start.clone(), &config, 1, 4);
-            let many = run(start, &config, 4, 4);
-            assert_eq!(one, many);
-        });
+        [small_config(false), small_config(true), hyperneat_config()]
+            .into_iter()
+            .for_each(|config| {
+                let start = initial_state::<TicTacToe>(&config);
+                let one = run(start.clone(), &config, 1, 4);
+                let many = run(start, &config, 4, 4);
+                assert_eq!(one, many);
+            });
     }
 
     #[test]
@@ -547,7 +568,7 @@ mod tests {
             .population
             .genomes
             .iter()
-            .map(|g| task.score(&Phenotype::compile(g, config.neat.state_reset)))
+            .map(|g| task.score(&Bot::develop::<TicTacToe>(g, &config.development())))
             .fold(0.0, f64::max);
         let (_, result, _) = step::<TicTacToe, _>(state, &config, &*ORACLE, Some(&task));
         assert_eq!(result.games, 0);

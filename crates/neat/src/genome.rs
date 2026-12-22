@@ -22,6 +22,8 @@ pub enum NodeKind {
 pub struct NodeGene {
     pub id: u32,
     pub kind: NodeKind,
+    /// The activation function of a hidden node. `None` means the default of the genome.
+    pub activation: Option<Activation>,
 }
 
 /// A connection with `recurrent = false` is a forward connection. The enabled forward connections
@@ -133,6 +135,7 @@ mod tag {
     pub const PRUNE_CONNECTION: u64 = 6;
     pub const PRUNE_NODE: u64 = 7;
     pub const ENABLE: u64 = 8;
+    pub const ACTIVATION: u64 = 9;
 }
 
 fn sorted_connections(connections: impl Iterator<Item = ConnectionGene>) -> Vec<ConnectionGene> {
@@ -285,14 +288,17 @@ impl Genome {
             .map(|id| NodeGene {
                 id,
                 kind: NodeKind::Input,
+                activation: None,
             })
             .chain(once(NodeGene {
                 id: bias,
                 kind: NodeKind::Bias,
+                activation: None,
             }))
             .chain((0..outputs).map(|k| NodeGene {
                 id: bias + 1 + k,
                 kind: NodeKind::Output,
+                activation: None,
             }))
             .collect();
         let connections = (0..=bias)
@@ -427,7 +433,19 @@ pub fn add_connection(
 
 /// Splits an enabled connection `A -> B` into `A -> C` (weight 1, forward) and `C -> B`
 /// (the old weight and the old recurrent flag). The old connection becomes disabled.
-pub fn add_node(genome: Genome, innovations: Innovations, seed: u64) -> (Genome, Innovations) {
+/// The activation function of a new hidden node: a random entry of `node_activations`, or `None`
+/// (the default of the genome) if the list is empty.
+fn new_node_activation(config: &NeatConfig, seed: u64) -> Option<Activation> {
+    let list = &config.node_activations;
+    (!list.is_empty()).then(|| list[below(seed, list.len() as u64) as usize])
+}
+
+pub fn add_node(
+    genome: Genome,
+    innovations: Innovations,
+    config: &NeatConfig,
+    seed: u64,
+) -> (Genome, Innovations) {
     let enabled: Vec<ConnectionGene> = genome
         .connections
         .iter()
@@ -477,6 +495,7 @@ pub fn add_node(genome: Genome, innovations: Innovations, seed: u64) -> (Genome,
             let nodes = sorted_nodes(genome.nodes.into_iter().chain(once(NodeGene {
                 id: node,
                 kind: NodeKind::Hidden,
+                activation: new_node_activation(config, derive_seed(seed, 1)),
             })));
             (
                 Genome {
@@ -585,6 +604,37 @@ fn prune_node(genome: Genome, seed: u64) -> Genome {
     }
 }
 
+/// Gives one random hidden node a new activation function from `node_activations`.
+fn mutate_activation(genome: Genome, config: &NeatConfig, seed: u64) -> Genome {
+    let hidden: Vec<usize> = (0..genome.nodes.len())
+        .filter(|&i| genome.nodes[i].kind == NodeKind::Hidden)
+        .collect();
+    match (
+        hidden.get(below(seed, hidden.len().max(1) as u64) as usize),
+        new_node_activation(config, derive_seed(seed, 1)),
+    ) {
+        (Some(&index), Some(activation)) => Genome {
+            nodes: genome
+                .nodes
+                .into_iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    if i == index {
+                        NodeGene {
+                            activation: Some(activation),
+                            ..n
+                        }
+                    } else {
+                        n
+                    }
+                })
+                .collect(),
+            ..genome
+        },
+        _ => genome,
+    }
+}
+
 /// Applies each mutation operator with its configured probability.
 pub fn mutate(
     genome: Genome,
@@ -605,7 +655,12 @@ pub fn mutate(
         genome
     };
     let (genome, innovations) = if decide(1, config.add_node_rate) {
-        add_node(genome, innovations, derive_seed(seed, tag::ADD_NODE))
+        add_node(
+            genome,
+            innovations,
+            config,
+            derive_seed(seed, tag::ADD_NODE),
+        )
     } else {
         (genome, innovations)
     };
@@ -626,6 +681,11 @@ pub fn mutate(
     };
     let genome = if decide(6, config.enable_rate) {
         enable_connection(genome, derive_seed(seed, tag::ENABLE))
+    } else {
+        genome
+    };
+    let genome = if decide(7, config.activation_mutation_rate) {
+        mutate_activation(genome, config, derive_seed(seed, tag::ACTIVATION))
     } else {
         genome
     };
@@ -800,6 +860,7 @@ mod tests {
                     } else {
                         NodeKind::Hidden
                     },
+                    activation: None,
                 })
                 .collect(),
             connections,
@@ -899,14 +960,17 @@ mod tests {
                 NodeGene {
                     id: 0,
                     kind: NodeKind::Input,
+                    activation: None,
                 },
                 NodeGene {
                     id: 1,
                     kind: NodeKind::Hidden,
+                    activation: None,
                 },
                 NodeGene {
                     id: 2,
                     kind: NodeKind::Output,
+                    activation: None,
                 },
             ],
             ..genome(vec![
@@ -948,18 +1012,22 @@ mod tests {
                 NodeGene {
                     id: 0,
                     kind: NodeKind::Input,
+                    activation: None,
                 },
                 NodeGene {
                     id: 1,
                     kind: NodeKind::Hidden,
+                    activation: None,
                 },
                 NodeGene {
                     id: 2,
                     kind: NodeKind::Output,
+                    activation: None,
                 },
                 NodeGene {
                     id: 3,
                     kind: NodeKind::Hidden,
+                    activation: None,
                 },
             ],
             ..genome(vec![
@@ -1054,5 +1122,43 @@ mod tests {
             },
         ]);
         assert_eq!(enable_connection(g.clone(), 0), g);
+    }
+
+    #[test]
+    fn new_and_mutated_hidden_nodes_take_functions_from_the_list() {
+        let config = NeatConfig {
+            node_activations: vec![Activation::Gaussian, Activation::Sine],
+            ..NeatConfig::default()
+        };
+        let g = Genome::initial(2, 1, &config, 0);
+        let (split, _) = add_node(g, Innovations::new(4, 3), &config, 0);
+        let hidden = |g: &Genome| {
+            g.nodes
+                .iter()
+                .filter(|n| n.kind == NodeKind::Hidden)
+                .map(|n| n.activation)
+                .collect::<Vec<_>>()
+        };
+        assert!(matches!(
+            hidden(&split)[..],
+            [Some(Activation::Gaussian | Activation::Sine)]
+        ));
+        let seen: BTreeSet<String> = (0..32)
+            .map(|s| {
+                format!(
+                    "{:?}",
+                    hidden(&mutate_activation(split.clone(), &config, s))[0]
+                )
+            })
+            .collect();
+        assert_eq!(seen.len(), 2);
+        let standard = NeatConfig::default();
+        let (plain, _) = add_node(
+            Genome::initial(2, 1, &standard, 0),
+            Innovations::new(4, 3),
+            &standard,
+            0,
+        );
+        assert_eq!(hidden(&plain), vec![None]);
     }
 }

@@ -1,0 +1,9 @@
+[package]
+name = "hyperneat"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+arena = { path = "../arena" }
+neat = { path = "../neat" }
+serde = { version = "1.0.230", features = ["derive"] }

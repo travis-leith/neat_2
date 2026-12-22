@@ -1,0 +1,23 @@
+# HyperNEAT on tic-tac-toe, with the oracle fitness (diagnostic), and a substrate with 4 hidden planes (36 hidden
+# nodes). All threads, 2 hours.
+# The CPPN uses several activation functions, as is usual for HyperNEAT. Other parameters have their defaults.
+
+[run]
+algorithm = "hyperneat"
+fitness = "oracle"
+name = "hyperneat_oracle_4planes"
+max_generations = 1000000000
+max_seconds = 720000
+target_oracle_score = 1.0
+checkpoint_interval = 500
+progress_interval_seconds = 60
+
+[neat]
+node_activations = ["gaussian", "sine", "tanh", "abs", "identity", "relu"]
+activation_mutation_rate = 0.1
+output_activation = "tanh"
+target_species = 15
+population_size = 1000
+
+[hyperneat]
+hidden_planes = 4

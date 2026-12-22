@@ -1,8 +1,9 @@
 //! Saved files. Each file has a kind, a format version, and the game name.
 
+use crate::bot::Development;
 use crate::config::Config;
 use crate::train::RunState;
-use neat::{Genome, StateReset};
+use neat::Genome;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -15,7 +16,7 @@ pub struct GenomeFile {
     pub kind: String,
     pub version: u32,
     pub game: String,
-    pub state_reset: StateReset,
+    pub development: Development,
     pub genome: Genome,
 }
 
@@ -29,12 +30,12 @@ pub struct Checkpoint {
 }
 
 impl GenomeFile {
-    pub fn new(game: &str, state_reset: StateReset, genome: Genome) -> Self {
+    pub fn new(game: &str, development: Development, genome: Genome) -> Self {
         Self {
             kind: "genome".to_string(),
             version: VERSION,
             game: game.to_string(),
-            state_reset,
+            development,
             genome,
         }
     }

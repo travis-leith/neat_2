@@ -19,6 +19,13 @@ fn config(allow_recurrent: bool) -> NeatConfig {
         add_connection_rate: 0.6,
         add_node_rate: 0.3,
         disable_rate: 0.3,
+        node_activations: vec![
+            crate::config::Activation::Gaussian,
+            crate::config::Activation::Sine,
+            crate::config::Activation::Abs,
+            crate::config::Activation::Tanh,
+        ],
+        activation_mutation_rate: 0.3,
         enable_rate: 0.3,
         prune_connection_rate: 0.2,
         prune_node_rate: 0.2,
@@ -170,14 +177,17 @@ fn recurrent_connection_reads_the_last_step() {
             NodeGene {
                 id: 0,
                 kind: NodeKind::Input,
+                activation: None,
             },
             NodeGene {
                 id: 1,
                 kind: NodeKind::Bias,
+                activation: None,
             },
             NodeGene {
                 id: 2,
                 kind: NodeKind::Output,
+                activation: None,
             },
         ],
         connections: vec![
